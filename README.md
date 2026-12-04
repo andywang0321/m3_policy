@@ -158,8 +158,14 @@ session without inventing a trial.
 
 ## Official DROID side on `bb8`
 
-The official baseline runs on `bb8` against the same openpi server on
-`chopper`. Only one stack may own the arm at a time.
+**This lab uses the remote camera bridge**: the DROID client runs on `chopper`
+(where the GPU is), and the bridge on `bb8` supplies the two ZED images. Follow
+[`droid_remote/README.md`](droid_remote/README.md) for that path. The local-ZED
+instructions below are the standard DROID laptop setup and are not used when
+the bridge is active.
+
+The official baseline runs against the same openpi server on `chopper`. Only
+one stack may own the arm at a time.
 
 ### What "the DROID Python environment" means
 
