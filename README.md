@@ -260,7 +260,7 @@ I deliberately use the name `openpi_eval.py`, not `main.py`: DROID's own
    `$DROID_ROOT/scripts/openpi_eval.py`:
    - set the three camera IDs to the ZED serials (wrist `14452055`, exterior
      `23474280`);
-   - add the one-exterior fallback before the `combined_image` block, because
+   - add the one-exterior fallback before the alpha-dimension slice, because
      this station has only one exterior camera:
 
      ```python

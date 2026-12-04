@@ -117,9 +117,16 @@ s = s.replace(
     "assert pred_action_chunk.ndim == 2 and pred_action_chunk.shape[1] == 8",
 )
 
-old = "    # Save the images to disk"
-new = "    if right_image is None:\n        right_image = left_image\n\n    # Save the images to disk"
+old = "    # Drop the alpha dimension"
+new = "    if right_image is None:\n        right_image = left_image\n\n    # Drop the alpha dimension"
 s = s.replace(old, new, 1)
+
+# pandas 2.x removed DataFrame.append; keep the same CSV output.
+s = s.replace(
+    "df = df.append(\n            {\n                \"success\": success,\n                \"duration\": t_step,\n                \"video_filename\": save_filename,\n            },\n            ignore_index=True,\n        )",
+    "df.loc[len(df)] = {\n            \"success\": success,\n            \"duration\": t_step,\n            \"video_filename\": save_filename,\n        }",
+)
+
 open(p, "w").write(s)
 PY
 ```
