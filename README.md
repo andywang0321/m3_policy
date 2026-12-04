@@ -157,7 +157,9 @@ session without inventing a trial.
 ## Official DROID side on `bb8`
 
 The official baseline runs on `bb8` against the same openpi server on
-`chopper`. Only one stack may own the arm at a time:
+`chopper`. Only one stack may own the arm at a time. The DROID container must be
+able to reach `10.42.0.2:8000`; the M2 run used host networking
+(`--network=host`) for the DROID container and that remains the simplest path.
 
 1. Stop `artoo` (Ctrl-C, wait for `artoo: stopped`).
 2. Start the DROID/Polymetis container and its 1 kHz client as usual.
