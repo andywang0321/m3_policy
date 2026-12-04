@@ -5,7 +5,8 @@ station. One `openpi` `serve_policy.py` (checkpoint `pi05_droid`) serves both
 this runner and the official DROID stack; this project is the **neodroid-side**
 client. It runs episodes from the same scene, prompt, and camera streams as the
 official DROID runner, logs objective evidence, and produces optional review
-video for the qualitative 20-trial M3 gate.
+video. M3 was concluded on 2026-12-04; this repo remains the reproducibility
+toolkit for that milestone.
 
 ## Why this lives outside the shipped workspace
 

@@ -1,4 +1,4 @@
-# DROID remote camera bridge
+# DROID remote camera bridge (M3 evidence)
 
 The DROID client (`droid-standard-client`) expects the wrist and exterior ZED
 cameras on the same machine as the client, and its image includes the ZED SDK
