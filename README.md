@@ -159,48 +159,106 @@ session without inventing a trial.
 ## Official DROID side on `bb8`
 
 The official baseline runs on `bb8` against the same openpi server on
-`chopper`. Only one stack may own the arm at a time. The DROID container must be
-able to reach `10.42.0.2:8000`; the M2 run used host networking
-(`--network=host`) for the DROID container and that remains the simplest path.
+`chopper`. Only one stack may own the arm at a time.
+
+### What "the DROID Python environment" means
+
+It is the Python environment where **DROID's own control application** runs —
+the one in which this succeeds:
+
+```bash
+python -c "import sys; from droid.robot_env import RobotEnv; print(sys.executable); print(RobotEnv)"
+```
+
+It is **not** the `neodroid` `.venv`, **not** this `m3_policy` `.venv`, and not
+the openpi environment on `chopper`. Those environments do not contain the
+`droid` package and cannot construct `RobotEnv`.
+
+You have two valid arrangements:
+
+- **DROID app on the host**: activate the conda/venv environment you normally
+  use for DROID (`conda activate <your-droid-env>`), then run the check above.
+  The DROID checkout is normally `/home/andy/droid`; set
+  `DROID_ROOT=/home/andy/droid`.
+- **DROID app inside its Docker container**: on the host,
+  `docker ps --format '{{.Names}}'` to find the container, then
+  `docker exec -it <container> bash`. The official NUC image uses conda env
+  `polymetis-local`:
+
+  ```bash
+  source /root/miniconda3/etc/profile.d/conda.sh
+  conda activate polymetis-local
+  python -c "import droid; print(droid.__file__)"
+  ```
+
+  In that case the DROID checkout is `/app`; set `DROID_ROOT=/app`.
+
+If the `import` fails, stop and fix the environment selection before touching
+the arm. Do not install `droid` into `neodroid`.
+
+### Install the openpi client into that environment
+
+The official runner imports `droid` **and** `openpi_client`. Put the small
+openpi client package somewhere visible to the DROID environment. If openpi is
+not on `bb8`, copy it from chopper first:
+
+```bash
+rsync -a 10.42.0.2:/home/andy/openpi/packages/openpi-client /home/andy/openpi-client
+```
+
+Host DROID environment:
+
+```bash
+python -m pip install -e /home/andy/openpi-client
+python -m pip install tyro
+export DROID_ROOT=/home/andy/droid
+mkdir -p "$DROID_ROOT/scripts"
+cp /home/andy/openpi/examples/droid/main.py "$DROID_ROOT/scripts/openpi_eval.py"
+```
+
+Docker DROID environment:
+
+```bash
+docker cp /home/andy/openpi-client <container>:/root/openpi-client
+docker cp /home/andy/openpi/examples/droid/main.py <container>:/app/scripts/openpi_eval.py
+docker exec -it <container> bash
+source /root/miniconda3/etc/profile.d/conda.sh && conda activate polymetis-local
+python -m pip install -e /root/openpi-client
+python -m pip install tyro
+export DROID_ROOT=/app
+```
+
+I deliberately use the name `openpi_eval.py`, not `main.py`: DROID's own
+`scripts/main.py` is the teleoperation client and should not be overwritten.
+
+### Start the DROID stack and run the official trials
 
 1. Stop `artoo` (Ctrl-C, wait for `artoo: stopped`).
-2. Start the DROID/Polymetis container and its 1 kHz client as usual.
-3. In the DROID Python environment, install the same `openpi-client` package
-   (copy it from `chopper` if openpi is not cloned on `bb8`), then copy the
-   openpi DROID example runner:
+2. Start the DROID/Polymetis container and its 1 kHz client as usual. The
+   container needs to reach `10.42.0.2:8000`; the M2 run used host networking
+   (`--network=host`), which remains the simplest path.
+3. In the DROID Python environment from above, edit
+   `$DROID_ROOT/scripts/openpi_eval.py`:
+   - set the three camera IDs to the ZED serials (wrist `14452055`, exterior
+     `23474280`);
+   - add the one-exterior fallback before the `combined_image` block, because
+     this station has only one exterior camera:
 
-   ```bash
-   pip install -e /home/andy/openpi-client
-   pip install tyro
-   export DROID_ROOT=/home/andy/droid          # the DROID checkout on bb8
-   mkdir -p "$DROID_ROOT/scripts"
-   cp /home/andy/openpi/examples/droid/main.py "$DROID_ROOT/scripts/main.py"
-   ```
+     ```python
+     if right_image is None:
+         right_image = left_image
+     ```
 
-4. Run the official runner with the chopper policy server:
+     This only affects the saved preview; the policy still gets one exterior +
+     one wrist view.
+4. Run it against chopper:
 
    ```bash
    cd "$DROID_ROOT"
-   python3 scripts/main.py \
+   python scripts/openpi_eval.py \
      --remote_host=10.42.0.2 --remote_port=8000 \
      --external_camera=left
    ```
-
-   Replace the three camera IDs in `main.py` with the ZED serials (wrist
-   `14452055`, exterior `23474280`) before the first run; the official example
-   expects the same wrist + one exterior view. The example's video/debug path
-   combines `left + wrist + right` images, but this station has only one
-   exterior camera. Add the same fallback the policy already implies before the
-   `combined_image` block:
-
-   ```python
-   if right_image is None:
-       right_image = left_image
-   ```
-
-   This is only for the saved preview; the policy still receives one exterior +
-   one wrist view. Enter the same language prompt and use the same task/scene and
-   success criterion as the neodroid trials.
 
 5. Stop the DROID stack before restarting `artoo` for the next neodroid trial.
 
