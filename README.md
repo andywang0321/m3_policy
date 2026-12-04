@@ -52,6 +52,9 @@ edit the neodroid workspace or openpi.
 - The station running `artoo` with the real Robotiq gripper (W1) and the two ZED
   streams configured as `observation/wrist_image_left` and
   `observation/exterior_image_1_left` (320x180 RGB8 in the current config).
+  For policy runs set `[server] action_timeout_s = 10.0` (instead of the M1
+  default 2.0): the first, cold openpi inference can otherwise close the
+  station session before the first action arrives.
 - The DROID pose set, workspace clear, e-stop in reach, one human at the arm.
 
 ## Start the policy server (GPU inference machine)
