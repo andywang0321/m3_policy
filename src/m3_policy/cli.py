@@ -20,6 +20,8 @@ from .report import print_record, print_summary
 from .runner import ABORT_INTERRUPTED, EpisodeConfig, EpisodeResult, RobotPort, run_episode
 from .video import FrameRecorder, FrameRecordingRobot
 
+DEFAULT_ROBOT_HOST = "127.0.0.1"
+DEFAULT_POLICY_HOST = "10.42.0.2"
 DEFAULT_ROBOT_PORT = 50051
 DEFAULT_POLICY_PORT = 8000
 DEFAULT_MAX_STEPS = 600
@@ -31,9 +33,9 @@ DEFAULT_TRIALS = 10
 class RunConfig:
     prompt: str
     trials: int = DEFAULT_TRIALS
-    robot_host: str = "127.0.0.1"
+    robot_host: str = DEFAULT_ROBOT_HOST
     robot_port: int = DEFAULT_ROBOT_PORT
-    policy_host: str = "127.0.0.1"
+    policy_host: str = DEFAULT_POLICY_HOST
     policy_port: int = DEFAULT_POLICY_PORT
     max_steps: int = DEFAULT_MAX_STEPS
     open_loop_horizon: int = DEFAULT_OPEN_LOOP_HORIZON
@@ -140,9 +142,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m m3_policy", description="Run π0.5-DROID trials on neodroid.")
     parser.add_argument("--prompt", required=True, help="task instruction sent to the policy")
     parser.add_argument("--trials", type=_positive_int, default=DEFAULT_TRIALS)
-    parser.add_argument("--robot-host", default="127.0.0.1")
+    parser.add_argument("--robot-host", default=DEFAULT_ROBOT_HOST)
     parser.add_argument("--robot-port", type=_positive_int, default=DEFAULT_ROBOT_PORT)
-    parser.add_argument("--policy-host", default="127.0.0.1")
+    parser.add_argument("--policy-host", default=DEFAULT_POLICY_HOST)
     parser.add_argument("--policy-port", type=_positive_int, default=DEFAULT_POLICY_PORT)
     parser.add_argument("--max-steps", type=_positive_int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--open-loop-horizon", type=_positive_int, default=DEFAULT_OPEN_LOOP_HORIZON)

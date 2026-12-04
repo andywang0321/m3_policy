@@ -21,78 +21,109 @@ tool, not a shipped package. Keeping it in this scratch repo means:
 `neodroid-threepio` is a path dependency in `pyproject.toml`; this repo does not
 edit the neodroid workspace or openpi.
 
+## Lab topology (M3)
+
+| machine | address | role |
+|---|---|---|
+| `bb8` | `10.42.0.1` | arm, Robotiq, ZEDs; runs `artoo` for neodroid trials or the official DROID container; also runs this runner |
+| `chopper` | `10.42.0.2` | RTX 5090; runs openpi `serve_policy.py` (`pi05_droid`) on port `8000` |
+
+The machines are on a direct Ethernet link and can `ping` each other. This is
+the n-droids topology; it is adequate for M3. M4 can revisit it.
+
+Run this project on **`bb8`**: it is the control-side client and only needs to
+talk to the local station (`127.0.0.1:50051`) and the policy server
+(`10.42.0.2:8000`). Keep the openpi server on `chopper`; do not run policy
+inference on `bb8`.
+
 ## Prerequisites
 
-- Python 3.12 and [`uv`](https://docs.astral.sh/uv/) on the inference/control
-  machine (this repo pins 3.12 in `.python-version`).
-- Checked-out `openpi` repository with the `openpi-client` package
-  (`<openpi>/packages/openpi-client`). The client is **not** a dependency of
-  this project; install it into this venv by hand:
+- Python 3.12 and [`uv`](https://docs.astral.sh/uv/) on `bb8` (this repo pins
+  3.12 in `.python-version`).
+- `neodroid` checked out at `/home/andy/neodroid` on `bb8` and current with the
+  M3 gripper/runner work (`git pull`).
+- This repo copied to `/home/andy/m3_policy` on `bb8`. It has no remote in this
+  session; from the development machine use, for example,
+  `rsync -a --exclude .venv --exclude .git m3_policy/ bb8:/home/andy/m3_policy/`
+  (or push it to a git remote first). Do not copy the macOS `.venv`.
+- The `openpi-client` package available on `bb8`. The easy path is to copy the
+  small client package from `chopper`:
+  `rsync -a 10.42.0.2:/home/andy/openpi/packages/openpi-client /home/andy/openpi-client`
+  (or clone openpi on `bb8` at commit `215abfb`). Then, from
+  `/home/andy/m3_policy`:
 
   ```bash
   uv sync
-  uv pip install --python .venv/bin/python -e /path/to/openpi/packages/openpi-client
-  uv run python -c "import openpi_client; print(openpi_client.__file__)"
+  uv pip install --python .venv/bin/python -e /home/andy/openpi-client
+  .venv/bin/python -c "import openpi_client; print(openpi_client.__file__)"
   ```
 
-  For this scratch checkout the openpi root is
-  `/Users/andywang/Projects/flow-workspace/openpi`, so the install command is
-  `uv pip install --python .venv/bin/python -e /Users/andywang/Projects/flow-workspace/openpi/packages/openpi-client`.
-
-  Two verified caveats: `uv sync` prunes packages it does not own, so it
+  Caveats verified earlier: `uv sync` prunes packages it does not own, so it
   **removes** the manually installed `openpi-client`; always install the client
   *after* the last `uv sync`, and reinstall it if you sync again. The client
   declares `numpy<2.0.0`, so its install downgrades numpy to `1.26.4` in this
-  venv (this project allows `>=1.24`; the 74-test suite was re-run green on
-  numpy 1.26.4). Do not `uv sync` after the client install unless you intend to
-  reinstall the client.
-- Network reachability from the runner to the station (`--robot-host` /
-  `--robot-port`) and to the GPU policy server (`--policy-host` /
-  `--policy-port`).
-- The station running `artoo` with the real Robotiq gripper (W1) and the two ZED
+  venv (this project allows `>=1.24`; the test suite was re-run green on numpy
+  1.26.4).
+- The station running on `bb8` with the real Robotiq gripper and the two ZED
   streams configured as `observation/wrist_image_left` and
-  `observation/exterior_image_1_left` (320x180 RGB8 in the current config).
-  For policy runs set `[server] action_timeout_s = 10.0` (instead of the M1
-  default 2.0): the first, cold openpi inference can otherwise close the
-  station session before the first action arrives.
+  `observation/exterior_image_1_left` (320x180 RGB8). Set
+  `[server] action_timeout_s = 10.0` (instead of the M1 default 2.0): the first,
+  cold openpi inference can otherwise close the session before the first action
+  arrives. Run `.venv/bin/python scripts/gripper_check.py --yes` in the
+  `neodroid` checkout before the policy trials.
+- Network: `ping 10.42.0.2` from `bb8`, and `ss -ltnp | grep 8000` on
+  `chopper` after starting the server.
 - The DROID pose set, workspace clear, e-stop in reach, one human at the arm.
+- A fixed task card: object layout, language prompt, and binary success
+  criterion, agreed before the first trial. Do not change it after seeing
+  results.
 
-## Start the policy server (GPU inference machine)
+## Start the policy server on `chopper`
 
-From the openpi checkout:
+On `chopper` (the openpi checkout is `/home/andy/openpi`, commit `215abfb`):
 
 ```bash
+cd /home/andy/openpi
 uv run scripts/serve_policy.py policy:checkpoint \
   --policy.config=pi05_droid \
   --policy.dir=gs://openpi-assets/checkpoints/pi05_droid
 ```
 
 The equivalent default is `uv run scripts/serve_policy.py --env=DROID`; both
-serve on port `8000` by default (`--port` to override). Keep this one process
-running for both the neodroid and the official DROID runs — M3 requires the same
-server, checkpoint, and day. If you already have a shell with `serve_policy.py`,
-use that and point `--policy-host`/`--policy-port` at it.
+bind `0.0.0.0:8000` by default. Keep this one process running for both the
+neodroid and the official DROID runs — M3 requires the same server, checkpoint,
+and day. Verify on `chopper` with `ss -ltnp | grep 8000`.
 
-Verify from the control machine before running the arm:
+## Read-only preflight on `bb8`
+
+Before moving the arm, check both links without commanding motion:
 
 ```bash
-uv run python -c "from openpi_client import websocket_client_policy as w; \
-c = w.WebsocketClientPolicy('<gpu-host>', 8000); print(c.get_server_metadata())"
+cd /home/andy/m3_policy
+.venv/bin/python scripts/preflight.py
 ```
 
-## Run the neodroid trials
+It prints a JSON object with the artoo handshake/spec (no reset, no step) and
+the policy-server metadata. Both `ok` fields must be `true`. If the policy
+times out, check `ping 10.42.0.2`, the chopper firewall, and that
+`serve_policy.py` is listening on `0.0.0.0:8000`.
 
-On the inference/control machine, from this repo:
+## Run the neodroid trials on `bb8`
+
+From `/home/andy/m3_policy`:
 
 ```bash
-uv run python -m m3_policy \
+.venv/bin/python -m m3_policy \
   --prompt "put the cube in the bowl" \
   --trials 10 \
   --robot-host 127.0.0.1 --robot-port 50051 \
-  --policy-host <gpu-host> --policy-port 8000 \
+  --policy-host 10.42.0.2 --policy-port 8000 \
   --max-steps 600 --open-loop-horizon 8 \
   --out runs/neodroid --video-dir videos/neodroid
 ```
+
+`--policy-host` now defaults to `10.42.0.2`; the explicit flag is shown so the
+topology is unambiguous. The station port `50051` is the one in `artoo.toml`.
 
 Add `--yes` only after you have accepted the safety confirmation once; without
 it the CLI prints the station/arm warning and requires the literal answer
@@ -122,6 +153,55 @@ uv run python -m unittest discover -s tests -t .
 Ctrl+C during an episode aborts that trial, records it as aborted, stops the
 session, and still writes the summary. Ctrl+C while answering a prompt stops the
 session without inventing a trial.
+
+## Official DROID side on `bb8`
+
+The official baseline runs on `bb8` against the same openpi server on
+`chopper`. Only one stack may own the arm at a time:
+
+1. Stop `artoo` (Ctrl-C, wait for `artoo: stopped`).
+2. Start the DROID/Polymetis container and its 1 kHz client as usual.
+3. In the DROID Python environment, install the same `openpi-client` package
+   (copy it from `chopper` if openpi is not cloned on `bb8`), then copy the
+   openpi DROID example runner:
+
+   ```bash
+   pip install -e /home/andy/openpi-client
+   pip install tyro
+   export DROID_ROOT=/home/andy/droid          # the DROID checkout on bb8
+   mkdir -p "$DROID_ROOT/scripts"
+   cp /home/andy/openpi/examples/droid/main.py "$DROID_ROOT/scripts/main.py"
+   ```
+
+4. Run the official runner with the chopper policy server:
+
+   ```bash
+   cd "$DROID_ROOT"
+   python3 scripts/main.py \
+     --remote_host=10.42.0.2 --remote_port=8000 \
+     --external_camera=left
+   ```
+
+   Replace the three camera IDs in `main.py` with the ZED serials (wrist
+   `14452055`, exterior `23474280`) before the first run; the official example
+   expects the same wrist + one exterior view. The example's video/debug path
+   combines `left + wrist + right` images, but this station has only one
+   exterior camera. Add the same fallback the policy already implies before the
+   `combined_image` block:
+
+   ```python
+   if right_image is None:
+       right_image = left_image
+   ```
+
+   This is only for the saved preview; the policy still receives one exterior +
+   one wrist view. Enter the same language prompt and use the same task/scene and
+   success criterion as the neodroid trials.
+
+5. Stop the DROID stack before restarting `artoo` for the next neodroid trial.
+
+Alternate stacks trial-by-trial; do not run both concurrently and do not start
+a second openpi server.
 
 ## The 20-trial protocol (M3)
 

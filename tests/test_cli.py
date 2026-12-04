@@ -63,7 +63,9 @@ def read_jsonl(path: Path) -> list[dict[str, object]]:
 class TestBaseArguments(unittest.TestCase):
     def test_defaults_match_the_frozen_cli_contract(self) -> None:
         config = parse_args(["--prompt", "pick up the cube"])
+        self.assertEqual(config.robot_host, "127.0.0.1")
         self.assertEqual(config.robot_port, 50051)
+        self.assertEqual(config.policy_host, "10.42.0.2")
         self.assertEqual(config.policy_port, 8000)
         self.assertEqual(config.open_loop_horizon, 8)
         self.assertEqual(config.max_steps, 600)
