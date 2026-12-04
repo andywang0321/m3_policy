@@ -69,9 +69,10 @@ inference on `bb8`.
   `observation/exterior_image_1_left` (320x180 RGB8). Set
   `[server] action_timeout_s = 10.0` (instead of the M1 default 2.0): the first,
   cold openpi inference can otherwise close the session before the first action
-  arrives. Run `.venv/bin/python scripts/gripper_check.py --yes --com-port /dev/robotiq` in the
-  `neodroid` checkout before the policy trials (create the `/dev/robotiq` udev
-  symlink per `neodroid/docs/hardware-deploy.md` §2b).
+  arrives. Run `.venv/bin/python scripts/gripper_check.py --yes --config artoo.toml` in the
+  `neodroid` checkout before the policy trials. This reads the same `[gripper]`
+  block the station will use; pin the serial path per
+  `neodroid/docs/hardware-deploy.md` §2b if desired.
 - Network: `ping 10.42.0.2` from `bb8`, and `ss -ltnp | grep 8000` on
   `chopper` after starting the server.
 - The DROID pose set, workspace clear, e-stop in reach, one human at the arm.
