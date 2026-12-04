@@ -237,7 +237,7 @@ Docker laptop/control environment:
 ```bash
 # find the laptop/control container name; it is not droid_ref
 docker ps --format '{{.Names}}'
-docker cp /home/andy/openpi-client <laptop-container>:/root/openpi-client
+docker cp /home/andy/openpi/packages/openpi-client <laptop-container>:/root/openpi-client
 docker cp /home/andy/openpi/examples/droid/main.py <laptop-container>:/app/scripts/openpi_eval.py
 docker exec -it <laptop-container> bash
 source /root/miniconda3/etc/profile.d/conda.sh && conda activate robot

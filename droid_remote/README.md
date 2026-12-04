@@ -78,14 +78,24 @@ python -c "from droid.robot_env import RobotEnv; print('DROID env import ok')"
 
 ## 5. Install the openpi client and eval runner
 
+On `chopper`, the openpi checkout is `/home/andy/openpi`, so the client package
+is at `/home/andy/openpi/packages/openpi-client` — not
+`/home/andy/openpi-client`:
+
 ```bash
-docker cp /home/andy/openpi-client droid-client:/root/openpi-client
+docker cp /home/andy/openpi/packages/openpi-client droid-client:/root/openpi-client
 docker cp /home/andy/openpi/examples/droid/main.py droid-client:/app/scripts/openpi_eval.py
 
 docker exec -it droid-client bash
 source /root/miniconda3/etc/profile.d/conda.sh
 conda activate robot
 python -m pip install -e /root/openpi-client
+python -c "import openpi_client; print(openpi_client.__file__)"
+```
+
+`tyro` is only needed if it is not already in the `robot` env:
+
+```bash
 python -m pip install tyro
 ```
 
