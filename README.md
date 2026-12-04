@@ -176,22 +176,32 @@ the openpi environment on `chopper`. Those environments do not contain the
 
 You have two valid arrangements:
 
-- **DROID app on the host**: activate the conda/venv environment you normally
-  use for DROID (`conda activate <your-droid-env>`), then run the check above.
-  The DROID checkout is normally `/home/andy/droid`; set
+- **DROID app on the host**: activate the DROID **`robot`** conda environment
+  created by DROID's laptop/control setup (`conda activate robot`), then run
+  the check above. The DROID checkout is normally `/home/andy/droid`; set
   `DROID_ROOT=/home/andy/droid`.
-- **DROID app inside its Docker container**: on the host,
-  `docker ps --format '{{.Names}}'` to find the container, then
-  `docker exec -it <container> bash`. The official NUC image uses conda env
-  `polymetis-local`:
+- **DROID app in the official laptop/control container**: this is the
+  `.docker/laptop` container (`ghcr.io/droid-dataset/droid_laptop:<robot>` or
+  a local build of `.docker/laptop/Dockerfile.laptop`). Its conda env is
+  **`robot`**, not `polymetis-local`:
 
   ```bash
+  docker ps --format '{{.Names}}'
+  docker exec -it <laptop-container> bash
   source /root/miniconda3/etc/profile.d/conda.sh
-  conda activate polymetis-local
-  python -c "import droid; print(droid.__file__)"
+  conda activate robot
+  python -c "from droid.robot_env import RobotEnv; print('DROID env ok')"
   ```
 
   In that case the DROID checkout is `/app`; set `DROID_ROOT=/app`.
+
+Two traps:
+
+- `droid_ref` is the **M2 Polymetis reference container**, not the DROID
+  application. Its `polymetis-local` env intentionally lacks the `droid`
+  package. Do not use it for the official baseline.
+- The official **NUC server** container is also not the app environment; the
+  host/laptop `robot` environment is where `RobotEnv` runs.
 
 If the `import` fails, stop and fix the environment selection before touching
 the arm. Do not install `droid` into `neodroid`.
@@ -216,13 +226,15 @@ mkdir -p "$DROID_ROOT/scripts"
 cp /home/andy/openpi/examples/droid/main.py "$DROID_ROOT/scripts/openpi_eval.py"
 ```
 
-Docker DROID environment:
+Docker laptop/control environment:
 
 ```bash
-docker cp /home/andy/openpi-client <container>:/root/openpi-client
-docker cp /home/andy/openpi/examples/droid/main.py <container>:/app/scripts/openpi_eval.py
-docker exec -it <container> bash
-source /root/miniconda3/etc/profile.d/conda.sh && conda activate polymetis-local
+# find the laptop/control container name; it is not droid_ref
+docker ps --format '{{.Names}}'
+docker cp /home/andy/openpi-client <laptop-container>:/root/openpi-client
+docker cp /home/andy/openpi/examples/droid/main.py <laptop-container>:/app/scripts/openpi_eval.py
+docker exec -it <laptop-container> bash
+source /root/miniconda3/etc/profile.d/conda.sh && conda activate robot
 python -m pip install -e /root/openpi-client
 python -m pip install tyro
 export DROID_ROOT=/app
@@ -234,9 +246,10 @@ I deliberately use the name `openpi_eval.py`, not `main.py`: DROID's own
 ### Start the DROID stack and run the official trials
 
 1. Stop `artoo` (Ctrl-C, wait for `artoo: stopped`).
-2. Start the DROID/Polymetis container and its 1 kHz client as usual. The
-   container needs to reach `10.42.0.2:8000`; the M2 run used host networking
-   (`--network=host`), which remains the simplest path.
+2. Start the DROID stack: the **NUC server** container (Polymetis 1 kHz client)
+   and the **laptop/control** container (the `robot` env that runs `RobotEnv`).
+   The app container needs to reach `10.42.0.2:8000`; the DROID compose files
+   use host networking, which is the simplest path.
 3. In the DROID Python environment from above, edit
    `$DROID_ROOT/scripts/openpi_eval.py`:
    - set the three camera IDs to the ZED serials (wrist `14452055`, exterior
