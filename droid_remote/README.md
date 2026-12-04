@@ -99,12 +99,24 @@ python -c "import openpi_client; print(openpi_client.__file__)"
 python -m pip install tyro
 ```
 
-Patch the preview-only right-image fallback:
+Patch the Python 3.8 compatibility and preview-only right-image fallback:
 
 ```bash
 python - <<'PY'
 p = "/app/scripts/openpi_eval.py"
 s = open(p).read()
+
+# DROID's robot env is Python 3.8; the openpi example uses PEP 604 here.
+s = s.replace("external_camera: str | None = (", "external_camera: Optional[str] = (")
+if "from typing import Optional" not in s:
+    s = s.replace("import contextlib\n", "import contextlib\nfrom typing import Optional\n", 1)
+
+# pi05_droid returns a 15-action chunk; do not hardcode the older 10-action size.
+s = s.replace(
+    "assert pred_action_chunk.shape == (10, 8)",
+    "assert pred_action_chunk.ndim == 2 and pred_action_chunk.shape[1] == 8",
+)
+
 old = "    # Save the images to disk"
 new = "    if right_image is None:\n        right_image = left_image\n\n    # Save the images to disk"
 s = s.replace(old, new, 1)
