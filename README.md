@@ -81,6 +81,7 @@ preview. The camera bridge is the only baseline-specific extra.
 | `src/m3_policy/official.py` | DROID `RobotEnv` adapter (Python 3.8-safe) |
 | `src/m3_policy/neodroid.py` | `threepio.Robot` adapter |
 | `bb8/camera_bridge.py` | temporary baseline camera bridge |
+| `droid_remote/entrypoint.sh` | fixed DROID client entrypoint mount |
 | `droid_remote/parameters.py` | DROID client parameters mount |
 | `droid_remote/multi_camera_wrapper.py` | DROID camera wrapper mount |
 | `runbooks/` | the two copy-paste procedures |

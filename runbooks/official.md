@@ -176,6 +176,7 @@ docker run -d --name droid-client --runtime=runc --network=host \
   -e DROID_ROOT=/app \
   -v /home/andy/m3_policy:/m3_policy:ro \
   -v /home/andy/m3_policy/runs:/m3_policy/runs \
+  -v /home/andy/m3_policy/droid_remote/entrypoint.sh:/app/.docker/laptop/entrypoint.sh:ro \
   -v /home/andy/m3_policy/droid_remote/parameters.py:/app/droid/misc/parameters.py:ro \
   -v /home/andy/m3_policy/droid_remote/multi_camera_wrapper.py:/app/droid/camera_utils/wrappers/multi_camera_wrapper.py:ro \
   droid-standard-client:panda sleep infinity
@@ -183,7 +184,10 @@ docker run -d --name droid-client --runtime=runc --network=host \
 
 The client container deliberately uses `--runtime=runc`: there are no local
 ZEDs and no local policy inference, so no NVIDIA runtime is needed. `:ro`
-mounts keep the image and the repo untouched.
+mounts keep the image and the repo untouched. The mounted `entrypoint.sh` is
+the fixed version: the stock image's `source ~/miniconda3/bin/activate` forwards
+Docker's CMD arguments to `conda activate` on newer conda versions, which fails
+with `activate does not accept more than one argument`.
 
 Enter the container and check the DROID environment:
 
@@ -302,6 +306,8 @@ runbook.
 | `droid-nuc: ... unreachable` | NUC container not running / port 4242 not exposed | `docker logs droid-nuc`; `ss -ltnp \| grep 4242` |
 | `camera-bridge: ... failed` | bridge not running, wrong IP, or ZEDs failed to open | rerun bridge; `curl /health`; check bridge stderr |
 | `ImportError: pyzed` | the mounted wrapper did not replace the image file | verify the two `-v ...:ro` mount paths |
+| `libcuda.so.1: cannot open shared object file` during an ad-hoc verification | the stock wrapper imports `pyzed`; the real run mounts the bridge wrapper | mount `droid_remote/multi_camera_wrapper.py` and use `--runtime=runc` |
+| `activate does not accept more than one argument` | stock entrypoint sources `activate` with Docker's CMD args | mount `droid_remote/entrypoint.sh` as in step 4 |
 | `DROID env import` fails | wrong container environment | this is the `robot` conda env in the client container, not `droid_ref`, not `polymetis-local` |
 | client cannot reach 4242 | `nuc_ip` or network mode wrong | `parameters.py` must say `nuc_ip="10.42.0.1"`; use `--network=host` |
 | `CDI` / GPU error | client container was started with a GPU runtime | use `--runtime=runc`; the client does not need the GPU |
