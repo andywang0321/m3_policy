@@ -61,15 +61,23 @@ force = 100
 "observation/exterior_image_1_left" = { backend = "zed", serial = 23474280, width = 320, height = 180 }
 ```
 
-Wait for `artoo: serving on ws://0.0.0.0:9090 at 15 Hz`. The current station
-connects hardware before serving; if it exits, read the stderr message and fix
-the arm/ZED/gripper before continuing.
+Wait for `artoo: listening on ws://0.0.0.0:9090 at 15 Hz`. Since M4 the station
+listens **before** it touches the hardware and warms in the background; it no
+longer exits when the arm/ZED/gripper is missing. The defaults are
+`warm_on_boot = true`, `idle_grace_s = 300`, and
+`connect_timeout_s = 60`; add an optional `[lifecycle]` table only to override
+them.
 
-From `chopper`, check reachability:
+From `chopper`, check reachability (the preflight in step 4 also waits for the
+lifecycle to be warm):
 
 ```bash
 nc -z 10.42.0.1 9090 && echo artoo-ok
 ```
+
+If a client gets `hardware_fault`, read `spec_response.data.lifecycle.last_error`
+(or the `artoo` stderr), fix the bench, and retry with a new client. The station
+does not need a restart for a hardware fault.
 
 ## 2. Start the openpi policy server on `chopper`
 
@@ -115,19 +123,24 @@ cd /home/andy/m3_policy
 .venv/bin/python -m m3_policy.preflight \
   --stack neodroid \
   --policy-host 127.0.0.1 --policy-port 8000 \
-  --robot-host 10.42.0.1 --robot-port 9090
+  --robot-host 10.42.0.1 --robot-port 9090 \
+  --ready-timeout 30
 ```
 
 Expected output:
 
 ```text
 ok   openpi: 127.0.0.1:8000 metadata keys=...
-ok   artoo: 10.42.0.1:9090 reachable
+ok   artoo: 10.42.0.1:9090 ready state=ready rate=15 Hz
 versions: {...}
 PREFLIGHT OK
 ```
 
-`artoo` is reachable but the preflight does not reset or move the arm.
+The preflight handshakes with `threepio` and polls the additive
+`spec.lifecycle` block; it does **not** reset or move the arm. The first
+`reset()` in the rollout uses `threepio`'s 30 s readiness timeout. Old clients
+that still use the 5 s socket timeout can fail on a cold station; use the
+current `threepio` for cold starts.
 
 ## 5. Rollout
 

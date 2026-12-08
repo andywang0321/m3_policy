@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from .neodroid import readiness_probe
 from .versions import version_report
 
 DEFAULT_TIMEOUT_S = 2.0
@@ -62,6 +63,12 @@ def bridge_check(base_url: str, timeout: float = DEFAULT_TIMEOUT_S) -> Check:
     return Check("camera-bridge", True, f"{url} cameras={payload.get('cameras')}")
 
 
+def artoo_check(host: str, port: int, ready_timeout: float = 30.0) -> Check:
+    """Handshake with the station and wait for the M4 lifecycle to be warm."""
+    ok, detail = readiness_probe(host, port, ready_timeout)
+    return Check("artoo", ok, detail)
+
+
 def openpi_check(host: str, port: int, timeout: float = DEFAULT_TIMEOUT_S) -> Check:
     """Read the openpi server's connect metadata without running inference."""
     try:
@@ -96,7 +103,7 @@ def build_checks(args: argparse.Namespace) -> List[Tuple[str, Probe]]:
         checks.append(("droid-nuc", lambda: tcp_check("droid-nuc", args.nuc_host, args.nuc_port, args.timeout)))
         checks.append(("camera-bridge", lambda: bridge_check(args.bridge_url, args.timeout)))
     else:
-        checks.append(("artoo", lambda: tcp_check("artoo", args.robot_host, args.robot_port, args.timeout)))
+        checks.append(("artoo", lambda: artoo_check(args.robot_host, args.robot_port, args.ready_timeout)))
     return checks
 
 
@@ -127,6 +134,7 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser.add_argument("--nuc-port", type=int, default=4242)
     parser.add_argument("--bridge-url", default="http://10.42.0.1:8765")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
+    parser.add_argument("--ready-timeout", type=float, default=30.0, help="neodroid lifecycle readiness wait")
     return parser.parse_args(argv)
 
 

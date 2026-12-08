@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from m3_policy.preflight import (
     Check,
     Report,
+    artoo_check,
     bridge_check,
     build_checks,
     openpi_check,
@@ -75,6 +76,9 @@ class TestChecks(unittest.TestCase):
     def test_openpi_check_reports_a_closed_port(self) -> None:
         self.assertFalse(openpi_check("127.0.0.1", 1, timeout=0.2).ok)
 
+    def test_artoo_check_reports_a_closed_port(self) -> None:
+        self.assertFalse(artoo_check("127.0.0.1", 1, ready_timeout=0.2).ok)
+
 
 class TestReport(unittest.TestCase):
     def test_render(self) -> None:
@@ -103,6 +107,7 @@ def _args(stack: str) -> argparse.Namespace:
         nuc_port=4242,
         bridge_url="http://10.42.0.1:8765",
         timeout=0.2,
+        ready_timeout=0.2,
     )
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -55,6 +55,19 @@ class NeodroidRobot:
     def close(self) -> None:
         """Close the WebSocket session."""
         self._robot.close()
+
+
+def readiness_probe(host: str, port: int, timeout_s: float) -> Tuple[bool, str]:
+    """Handshake with the station and wait for the M4 lifecycle; no motion."""
+    try:
+        from threepio import Robot
+
+        with Robot(host=host, port=port, readiness_timeout=timeout_s) as robot:
+            state = robot.wait_ready(timeout_s=timeout_s)
+            rate = robot.control_rate
+    except Exception as exc:
+        return False, f"{host}:{port} not ready: {type(exc).__name__}: {exc}"
+    return True, f"{host}:{port} ready state={state} rate={rate:g} Hz"
 
 
 def _extract(observation: Mapping[str, Any]) -> RobotObservation:
