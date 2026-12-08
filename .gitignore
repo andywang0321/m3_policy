@@ -2,7 +2,7 @@
 .uv-cache/
 __pycache__/
 *.pyc
-.mypy_cache/
+.ty_cache/
 .ruff_cache/
 runs/
 vendor/

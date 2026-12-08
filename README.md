@@ -93,10 +93,17 @@ client container is Python 3.8. `import threepio` appears only in
 
 ```bash
 cd ~/m3_policy
+./scripts/check.sh
+```
+
+`check.sh` uses `uv sync`, `ruff`, `ty`, and the offline unittest suite. The
+same commands run individually are:
+
+```bash
 uv sync --group dev
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy src
+uv run ty check src
 uv run python -m unittest discover -s tests -t .
 ```
 
