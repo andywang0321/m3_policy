@@ -162,6 +162,28 @@ head -3 runs/neodroid-*/steps.csv
 `threepio` manifest. `steps.csv` has the same columns as the official run, so
 the two traces can be compared directly.
 
+## Hover diagnostic: replay actions on the other stack
+
+If an official DROID rollout hovers or wiggles around an object, take its
+`steps.csv` and replay the logged actions on neodroid. This removes the policy
+from the loop: same start pose, same action sequence, different controller.
+
+```bash
+cd /home/andy/m3_policy
+.venv/bin/python -m m3_policy.replay \
+  --stack neodroid \
+  --steps runs/official-.../steps.csv \
+  --out runs \
+  --robot-host 10.42.0.1 --robot-port 9090
+```
+
+The replay writes `runs/replay-neodroid-.../replay_steps.csv` and
+`replay.json`. It calls `reset()` once, then steps the logged actions exactly
+(no policy, no re-binarization, no clipping). If the realized `joint_*` and
+`gripper_position` columns match the source trace, the controller is faithful
+and the hover is policy/chunking; if they diverge, the station or controller is
+implicated.
+
 ## 6. Teardown
 
 ```bash

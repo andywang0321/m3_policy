@@ -191,6 +191,29 @@ head -3 /home/andy/m3_policy/runs/official-*/steps.csv
 and the openpi server metadata. `steps.csv` is the per-step action and state
 trace used for the A/B and for hover diagnosis.
 
+## Hover diagnostic: replay actions on the other stack
+
+If a neodroid rollout hovers or wiggles around an object, take its
+`steps.csv` and replay the logged actions on the official stack. This removes
+the policy from the loop: same start pose, same action sequence, different
+controller.
+
+Inside the same `docker exec` shell as the official rollout:
+
+```bash
+python -m m3_policy.replay \
+  --stack official \
+  --steps /m3_policy/runs/neodroid-.../steps.csv \
+  --out /m3_policy/runs
+```
+
+The replay writes `runs/replay-official-.../replay_steps.csv` and
+`replay.json`. It calls `reset()` once, then steps the logged actions exactly
+(no policy, no re-binarization, no clipping), at 15 Hz. If the realized
+`joint_*` and `gripper_position` columns match the source trace, the controller
+is faithful and the hover is policy/chunking; if they diverge, the station or
+controller is implicated.
+
 ## 7. Teardown
 
 ```bash

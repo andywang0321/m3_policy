@@ -23,6 +23,7 @@ SHARED = {
     "official",
     "policy",
     "preflight",
+    "replay",
     "runner",
     "transforms",
     "types",

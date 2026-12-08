@@ -77,6 +77,7 @@ preview. The camera bridge is the only baseline-specific extra.
 | `src/m3_policy/policy.py` | openpi websocket client wrapper |
 | `src/m3_policy/manifest.py` | `run.json` / `steps.csv` logging |
 | `src/m3_policy/preflight.py` | read-only service checks |
+| `src/m3_policy/replay.py` | replay a logged action sequence on either stack |
 | `src/m3_policy/official.py` | DROID `RobotEnv` adapter (Python 3.8-safe) |
 | `src/m3_policy/neodroid.py` | `threepio.Robot` adapter |
 | `bb8/camera_bridge.py` | temporary baseline camera bridge |

@@ -73,10 +73,10 @@ def write_run_manifest(run_dir: Path, manifest: RunManifest) -> Path:
     return path
 
 
-def write_steps_csv(run_dir: Path, steps: Sequence[StepRecord]) -> Path:
-    """Write one row per station step to ``steps.csv``."""
+def write_steps_csv(run_dir: Path, steps: Sequence[StepRecord], filename: str = "steps.csv") -> Path:
+    """Write one row per station step to a CSV with the shared column layout."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    path = run_dir / "steps.csv"
+    path = run_dir / filename
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(CSV_HEADER)
