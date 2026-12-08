@@ -49,12 +49,35 @@ If either tag is missing, create it in this order:
    ```bash
    cd ~/droid
    git submodule update --init --recursive
+
+   # New Miniconda installers require accepting Anaconda's channel Terms of
+   # Service before `conda create`; the DROID Dockerfiles predate that rule.
+   python3 - <<'PY'
+   from pathlib import Path
+   tos = (
+       "RUN conda tos accept --override-channels --channel "
+       "https://repo.anaconda.com/pkgs/main\n"
+       "RUN conda tos accept --override-channels --channel "
+       "https://repo.anaconda.com/pkgs/r\n\n"
+   )
+   for name in (".docker/laptop/Dockerfile.laptop_panda",
+                ".docker/laptop/Dockerfile.laptop"):
+       path = Path(name)
+       text = path.read_text()
+       needle = 'RUN conda create -n "robot" python=3.7'
+       if "conda tos accept" not in text:
+           path.write_text(text.replace(needle, tos + needle))
+   PY
+
    docker build -f .docker/laptop/Dockerfile.laptop_panda \
      -t droid-standard-client:panda .
    ```
    This needs several GB of disk, network access to the CUDA/Conda/ZED
    downloads, and 20-60+ minutes. It is the same image the M3 setup used.
    The NUC equivalent is `.docker/nuc/Dockerfile.nuc_panda` on `bb8`.
+   If the build fails at `conda create` with `CondaToSNonInteractiveError`,
+   apply the `conda tos accept` patch above and rebuild; the earlier layers are
+   cached and the build resumes at that step.
 
 If you cannot build or pull the image, the host fallback is the `robot` conda
 environment on `chopper` (if it survived): `conda activate robot`,
