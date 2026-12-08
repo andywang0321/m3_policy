@@ -49,6 +49,28 @@ class TestRunEpisode(unittest.TestCase):
                 EpisodeConfig("pick", max_steps=2, open_loop_horizon=4),
             )
 
+    def test_cycle_start_precedes_inference(self) -> None:
+        clock = FakeClock(step_s=0.001)
+
+        class SlowPolicy(FakePolicy):
+            def infer(self, request):
+                clock.now += 0.5  # a deliberately slow policy call
+                return super().infer(request)
+
+        robot = FakeRobot()
+        policy = SlowPolicy([make_chunk(4)])
+        result = run_episode(
+            robot,
+            policy,
+            EpisodeConfig("pick", max_steps=1, open_loop_horizon=4),
+            clock,
+        )
+        # The official adapter must receive the cycle start before inference,
+        # so its pace is max(1/15 s, elapsed), not 1/15 s + inference time.
+        self.assertEqual(robot.cycle_starts[0], 0.001)
+        self.assertGreaterEqual(clock.now, 0.5)
+        self.assertEqual(result.steps[0].t_wall_s, 0.001)
+
     def test_runs_multiple_episodes(self) -> None:
         robot = FakeRobot()
         policy = FakePolicy([make_chunk(4)])

@@ -54,16 +54,20 @@ def _cycle(
     started: float,
     clock: Clock,
 ) -> Tuple[RobotObservation, StepRecord]:
+    cycle_started = clock()
     request = build_policy_request(observation, config.prompt)
     action, infer_ms = executor.act(request)
     action = postprocess_action(action)
     step_started = clock()
-    next_observation = robot.step(action, step_started)
+    # The official adapter paces its 15 Hz period from the cycle start, so
+    # inference time is part of the period (as in openpi's DROID loop); the
+    # neodroid adapter ignores this value because the station owns the cadence.
+    next_observation = robot.step(action, cycle_started)
     step_ms = (clock() - step_started) * 1000.0
     warnings = tuple(robot.drain_warnings())
     record = StepRecord(
         step=step,
-        t_wall_s=step_started - started,
+        t_wall_s=cycle_started - started,
         inferred=infer_ms is not None,
         policy_infer_ms=0.0 if infer_ms is None else infer_ms,
         step_ms=step_ms,
