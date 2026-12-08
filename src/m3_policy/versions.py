@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-import importlib.metadata
+try:
+    import importlib.metadata as importlib_metadata
+except ImportError:  # Python 3.7
+    import importlib_metadata
+
 import platform
 import subprocess
 import sys
@@ -17,8 +21,8 @@ def package_versions() -> Dict[str, str]:
     versions = {"python": platform.python_version(), "platform": platform.platform()}
     for name in PACKAGES:
         try:
-            versions[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
+            versions[name] = importlib_metadata.version(name)
+        except importlib_metadata.PackageNotFoundError:
             continue
     versions["executable"] = sys.executable
     return versions

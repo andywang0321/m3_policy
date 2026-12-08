@@ -104,9 +104,9 @@ class TestPython38Syntax(unittest.TestCase):
     def test_shared_modules_parse_with_python38_grammar(self) -> None:
         for path in sorted(SRC.glob("*.py")):
             if path.stem in SHARED:
-                ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 8))
+                ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 7))
         for path in DROID_REMOTE.glob("*.py"):
-            ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 8))
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 7))
 
 
 if __name__ == "__main__":

@@ -200,12 +200,31 @@ export PYTHONPATH=/m3_policy/src
 python -c "from droid.robot_env import RobotEnv; import openpi_client; print('DROID env ok')"
 ```
 
-If `openpi_client` is missing, install it once in this environment:
+If `openpi_client` is missing, install it once in this environment.
+
+First check the container's Python version:
 
 ```bash
-python -m pip install openpi-client==0.1.2
-python -c "import openpi_client; print(openpi_client.__file__)"
+python -V
 ```
+
+The DROID laptop image is Python 3.7. `openpi-client` declares
+`numpy>=1.22.4`, which Python 3.7 cannot satisfy, so a normal install fails
+with `No matching distribution found for numpy<2.0.0,>=1.22.4`. Install the
+package without dependencies and add the runtime dependencies at versions that
+support Python 3.7:
+
+```bash
+python -m pip install --no-deps openpi-client==0.1.2
+python -m pip install \
+  "websockets==11.0.3" "pillow==9.5.0" \
+  "typing-extensions==4.7.1" "importlib-metadata==6.7.0"
+python -c "from openpi_client import image_tools; from openpi_client.websocket_client_policy import WebsocketClientPolicy; print('openpi-client ok')"
+```
+
+`dm-tree` is not needed by this runner; only the websocket policy and image
+tools are imported. If the container is Python 3.8 or newer, the normal
+`python -m pip install openpi-client==0.1.2` is fine.
 
 ## 5. Preflight (read-only, no motion)
 

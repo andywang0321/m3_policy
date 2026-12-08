@@ -1,14 +1,19 @@
 """Shared types and ports for the two robot adapters.
 
-These types are deliberately small and Python 3.8-compatible: the official
-DROID ``robot`` environment runs on Python 3.8, and shared modules are loaded
-there too.
+These types are deliberately small and Python 3.7/3.8-compatible: the
+official DROID ``robot`` environment runs on Python 3.7, and shared modules are
+loaded there too.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+try:
+    from typing import Protocol
+except ImportError:  # Python 3.7, the official DROID client env
+    from typing_extensions import Protocol
 
 import numpy as np
 
