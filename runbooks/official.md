@@ -9,11 +9,57 @@ container on `chopper` (runs `RobotEnv` and `m3_policy`). The client container
 does not need a GPU; the policy server does.
 
 Prerequisites: arm in Desk FCI mode, Robotiq powered, both ZEDs connected,
-`/home/andy/droid` is the DROID checkout, and the images
-`droid-standard-nuc:panda` and `droid-standard-client:panda` exist on the
-machines named below. `bb8` is `10.42.0.1`; `chopper` is `10.42.0.2`.
+`/home/andy/droid` is the DROID checkout on `bb8` and `chopper`, and the two
+images exist. `bb8` is `10.42.0.1`; `chopper` is `10.42.0.2`.
 
 Only one process may own the arm. **Stop `artoo` before starting this.**
+
+---
+
+## 0. Make sure the DROID images exist (do this first)
+
+`droid-standard-nuc:panda` and `droid-standard-client:panda` are **lab-local
+tags**, not Docker Hub images. A `docker run` that says
+`pull access denied for droid-standard-client` means the tag is missing, not
+that the image needs a Docker Hub login.
+
+Check both machines:
+
+```bash
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -Ei 'droid'
+```
+
+If either tag is missing, create it in this order:
+
+1. **Check the other machine first** — the image may still be on `bb8` or an
+   old image cache:
+   ```bash
+   ssh bb8 'docker images --format "{{.Repository}}:{{.Tag}}" | grep -Ei droid'
+   # if present and needed on chopper:
+   ssh bb8 'docker save droid-standard-client:panda' | ssh chopper 'docker load'
+   ```
+2. **Pull and retag the official GHCR image** on `chopper`:
+   ```bash
+   docker pull ghcr.io/droid-dataset/droid_laptop:panda
+   docker tag ghcr.io/droid-dataset/droid_laptop:panda droid-standard-client:panda
+   ```
+   If GHCR denies the pull, log in with a GitHub token that can read packages,
+   or build locally (next step).
+3. **Build the client image from the re-cloned DROID repo** on `chopper`:
+   ```bash
+   cd ~/droid
+   git submodule update --init --recursive
+   docker build -f .docker/laptop/Dockerfile.laptop_panda \
+     -t droid-standard-client:panda .
+   ```
+   This needs several GB of disk, network access to the CUDA/Conda/ZED
+   downloads, and 20-60+ minutes. It is the same image the M3 setup used.
+   The NUC equivalent is `.docker/nuc/Dockerfile.nuc_panda` on `bb8`.
+
+If you cannot build or pull the image, the host fallback is the `robot` conda
+environment on `chopper` (if it survived): `conda activate robot`,
+`python -c "from droid.robot_env import RobotEnv"`, and run the official
+adapter on the host with `DROID_ROOT=/home/andy/droid` instead of in Docker.
 
 ---
 
