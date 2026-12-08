@@ -1,0 +1,218 @@
+# Official DROID stack runbook
+
+Run π0.5-DROID through the **official DROID application** and the same openpi
+server used by the neodroid runbook.
+
+Topology: DROID NUC server on `bb8` (owns the arm), temporary camera bridge on
+`bb8` (owns the ZEDs), openpi server on `chopper`, and the DROID client
+container on `chopper` (runs `RobotEnv` and `m3_policy`). The client container
+does not need a GPU; the policy server does.
+
+Prerequisites: arm in Desk FCI mode, Robotiq powered, both ZEDs connected,
+`/home/andy/droid` is the DROID checkout, and the images
+`droid-standard-nuc:panda` and `droid-standard-client:panda` exist on the
+machines named below. `bb8` is `10.42.0.1`; `chopper` is `10.42.0.2`.
+
+Only one process may own the arm. **Stop `artoo` before starting this.**
+
+---
+
+## 1. Start the DROID NUC server on `bb8`
+
+Terminal 1 (on `bb8`). Use the DROID checkout's already-configured
+parameters file; the m3_policy repo itself stays on `chopper`.
+
+```bash
+grep -E '^(nuc_ip|robot_ip|laptop_ip)' /home/andy/droid/droid/misc/parameters.py
+# expected: nuc_ip = "10.42.0.1", robot_ip = "172.16.0.2" (laptop_ip optional)
+
+docker rm -f droid-nuc 2>/dev/null || true
+
+docker run -d --name droid-nuc \
+  --network host --privileged --cap-add SYS_NICE \
+  --ulimit rtprio=99 --ulimit memlock=102400 \
+  -v /dev:/dev \
+  -e ROBOT_TYPE=panda -e LIBFRANKA_VERSION=0.9.0 \
+  -e ROBOT_IP=172.16.0.2 -e NUC_IP=10.42.0.1 -e LAPTOP_IP=10.42.0.2 \
+  -v /home/andy/droid/droid/misc/parameters.py:/app/droid/misc/parameters.py:ro \
+  -v /home/andy/droid/config/panda/franka_hardware.yaml:/app/droid/fairo/polymetis/polymetis/conf/robot_client/franka_hardware.yaml:ro \
+  -v /home/andy/droid/config/panda/franka_panda.yaml:/app/droid/fairo/polymetis/polymetis/conf/robot_model/franka_panda.yaml:ro \
+  droid-standard-nuc:panda
+```
+
+Wait for the Polymetis server, then check the port from `bb8`:
+
+```bash
+docker logs --tail 40 droid-nuc
+ss -ltnp | grep 4242
+```
+
+If the image has a different name on this lab's `bb8`, use that image; the NUC
+container is the DROID server from the existing M3 setup, not a new build.
+
+## 2. Start the temporary camera bridge on `bb8`
+
+Terminal 2 (on `chopper`; it copies one file and runs it on `bb8`):
+
+```bash
+cd ~/m3_policy
+scp bb8/camera_bridge.py bb8:/tmp/m3b_camera_bridge.py
+
+ssh bb8 '~/neodroid/.venv/bin/python /tmp/m3b_camera_bridge.py \
+  --wrist-serial 14452055 --exterior-serial 23474280 \
+  --host 0.0.0.0 --port 8765'
+```
+
+Wait for:
+
+```text
+camera bridge on http://0.0.0.0:8765/frame
+```
+
+From `chopper`:
+
+```bash
+curl -s http://10.42.0.1:8765/health
+curl -s -o /tmp/frame.npz http://10.42.0.1:8765/frame
+ls -l /tmp/frame.npz
+```
+
+`/health` must return `{"ok": true, ...}`. The frame contains BGR `wrist` and
+`exterior` arrays of shape `(180, 320, 3)`.
+
+## 3. Start the openpi policy server on `chopper`
+
+Terminal 3 (on `chopper`):
+
+```bash
+cd /home/andy/openpi
+uv run scripts/serve_policy.py policy:checkpoint \
+  --policy.config=pi05_droid \
+  --policy.dir=gs://openpi-assets/checkpoints/pi05_droid
+```
+
+Wait for the server to report that it is listening on port 8000. Leave this
+running; both stacks use the same server sequentially.
+
+## 4. Start the DROID client container on `chopper`
+
+Terminal 4 (on `chopper`):
+
+```bash
+docker rm -f droid-client 2>/dev/null || true
+mkdir -p /home/andy/m3_policy/runs
+
+docker run -d --name droid-client --runtime=runc --network=host \
+  -e DROID_CAMERA_BRIDGE_URL=http://10.42.0.1:8765/frame \
+  -e DROID_ROOT=/app \
+  -v /home/andy/m3_policy:/m3_policy:ro \
+  -v /home/andy/m3_policy/runs:/m3_policy/runs \
+  -v /home/andy/m3_policy/droid_remote/parameters.py:/app/droid/misc/parameters.py:ro \
+  -v /home/andy/m3_policy/droid_remote/multi_camera_wrapper.py:/app/droid/camera_utils/wrappers/multi_camera_wrapper.py:ro \
+  droid-standard-client:panda sleep infinity
+```
+
+The client container deliberately uses `--runtime=runc`: there are no local
+ZEDs and no local policy inference, so no NVIDIA runtime is needed. `:ro`
+mounts keep the image and the repo untouched.
+
+Enter the container and check the DROID environment:
+
+```bash
+docker exec -it droid-client bash
+source /root/miniconda3/etc/profile.d/conda.sh
+conda activate robot
+export DROID_ROOT=/app
+export PYTHONPATH=/m3_policy/src
+python -c "from droid.robot_env import RobotEnv; import openpi_client; print('DROID env ok')"
+```
+
+If `openpi_client` is missing, install it once in this environment:
+
+```bash
+python -m pip install openpi-client==0.1.2
+python -c "import openpi_client; print(openpi_client.__file__)"
+```
+
+## 5. Preflight (read-only, no motion)
+
+Inside the same `docker exec` shell:
+
+```bash
+python -m m3_policy.preflight \
+  --stack official \
+  --policy-host 127.0.0.1 --policy-port 8000 \
+  --nuc-host 10.42.0.1 --nuc-port 4242 \
+  --bridge-url http://10.42.0.1:8765
+```
+
+Expected output:
+
+```text
+ok   openpi: 127.0.0.1:8000 metadata keys=...
+ok   droid-nuc: 10.42.0.1:4242 reachable
+ok   camera-bridge: http://10.42.0.1:8765/health cameras=['wrist', 'exterior']
+versions: {...}
+PREFLIGHT OK
+```
+
+Do not run the rollout if any line says `FAIL`.
+
+## 6. Rollout
+
+Inside the container:
+
+```bash
+python -m m3_policy.official \
+  --prompt "put the block in the bowl" \
+  --policy-host 127.0.0.1 --policy-port 8000 \
+  --max-steps 600 \
+  --open-loop-horizon 8 \
+  --out /m3_policy/runs
+```
+
+Expected output:
+
+```text
+official: 600 steps in ... s
+wrote /m3_policy/runs/official-.../run.json
+wrote /m3_policy/runs/official-.../steps.csv
+```
+
+On the host, inspect the run:
+
+```bash
+ls /home/andy/m3_policy/runs/official-*/
+cat /home/andy/m3_policy/runs/official-*/result.json
+head -3 /home/andy/m3_policy/runs/official-*/steps.csv
+```
+
+`run.json` records the open-loop horizon (8), prompt, package/git versions,
+and the openpi server metadata. `steps.csv` is the per-step action and state
+trace used for the A/B and for hover diagnosis.
+
+## 7. Teardown
+
+```bash
+docker rm -f droid-client droid-nuc
+# Ctrl-C the camera bridge shell on bb8 and the openpi server on chopper.
+ssh bb8 'rm -f /tmp/m3b_camera_bridge.py'
+```
+
+Never leave the NUC container running when starting `artoo` for the neodroid
+runbook.
+
+## Failure modes
+
+| symptom | cause | fix |
+|---|---|---|
+| `openpi: ... metadata failed` | server not up or wrong port | check terminal 3; `ss -ltnp \| grep 8000` on chopper |
+| `droid-nuc: ... unreachable` | NUC container not running / port 4242 not exposed | `docker logs droid-nuc`; `ss -ltnp \| grep 4242` |
+| `camera-bridge: ... failed` | bridge not running, wrong IP, or ZEDs failed to open | rerun bridge; `curl /health`; check bridge stderr |
+| `ImportError: pyzed` | the mounted wrapper did not replace the image file | verify the two `-v ...:ro` mount paths |
+| `DROID env import` fails | wrong container environment | this is the `robot` conda env in the client container, not `droid_ref`, not `polymetis-local` |
+| client cannot reach 4242 | `nuc_ip` or network mode wrong | `parameters.py` must say `nuc_ip="10.42.0.1"`; use `--network=host` |
+| `CDI` / GPU error | client container was started with a GPU runtime | use `--runtime=runc`; the client does not need the GPU |
+| wrong path `/home/andy/droid` vs `/app` | container uses `/app` | set `DROID_ROOT=/app` inside the container |
+| chunk shape error | policy returned a short chunk | expected `(15, 8)` for pi05; the runner accepts any row count >= horizon and columns >= 8 |
+| `RobotEnv` moves the arm unexpectedly at startup | constructor did a reset | this runner passes `do_reset=False`; check the mounted wrapper/parameters if you see otherwise |

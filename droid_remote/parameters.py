@@ -1,7 +1,8 @@
-"""DROID client parameters for the bridge setup.
+"""Minimal DROID client parameters for the remote camera-bridge setup.
 
-Mount this over ``/app/droid/misc/parameters.py`` in the DROID client container.
-The NUC server runs on bb8 at 10.42.0.1; the client and openpi run on chopper.
+Mounted over ``/app/droid/misc/parameters.py`` in the official DROID client
+container. Keep the fields DROID imports; the camera ids are bridge keys, not
+physical ZED serials.
 """
 
 from cv2 import aruco
@@ -13,8 +14,6 @@ sudo_password = ""
 robot_type = "panda"
 robot_serial_number = ""
 
-# Bridge keys, not physical ZED serials; the replacement camera wrapper maps
-# these names to the bridge payload.
 hand_camera_id = "wrist"
 varied_camera_1_id = "exterior"
 varied_camera_2_id = ""

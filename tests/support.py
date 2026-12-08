@@ -1,128 +1,114 @@
-"""Offline fakes shared by the tests: a station robot, observations, policies."""
+"""Offline doubles shared by the tests: robot, policy, clock, observations."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
-from threepio import Disconnected
+
+from m3_policy.types import RobotObservation
 
 IMAGE_HEIGHT = 180
 IMAGE_WIDTH = 320
 ACTION_SIZE = 8
+JOINT_COUNT = 7
 
 
-def make_observation(seed: int = 0) -> dict[str, Any]:
-    """A station-shaped observation: two RGB8 images, state, and diagnostics."""
+def make_observation(seed: int = 0, gripper: float = 0.5) -> RobotObservation:
+    """A stack-independent observation with distinguishable images."""
     exterior = np.zeros((IMAGE_HEIGHT, IMAGE_WIDTH, 3), dtype=np.uint8)
     exterior[..., 0] = seed % 256
     wrist = np.zeros((IMAGE_HEIGHT, IMAGE_WIDTH, 3), dtype=np.uint8)
     wrist[..., 1] = seed % 256
-    return {
-        "observation/exterior_image_1_left": exterior,
-        "observation/wrist_image_left": wrist,
-        "observation/joint_position": np.zeros((7,), dtype=np.float32),
-        "observation/gripper_position": np.zeros((1,), dtype=np.float32),
-        "neodroid/tick": seed,
-        "neodroid/dt_ns": 66_666_667,
-    }
+    return RobotObservation(
+        wrist_image=wrist,
+        exterior_image=exterior,
+        joint_position=np.full((JOINT_COUNT,), float(seed) / 10.0, dtype=np.float32),
+        gripper_position=gripper,
+    )
 
 
 def make_chunk(rows: int = 15, value: float = 0.0, gripper: float = 0.0) -> np.ndarray:
-    chunk = np.full((rows, ACTION_SIZE), value, dtype=np.float64)
+    chunk = np.full((rows, ACTION_SIZE), value, dtype=np.float32)
     chunk[:, -1] = gripper
     return chunk
-
-
-class FakeRobot:
-    """A ``RobotPort`` double that records actions and injects expected failures."""
-
-    def __init__(
-        self,
-        spec: dict[str, Any] | None = None,
-        warnings: Sequence[str] = (),
-        error_at_step: int | None = None,
-        error: BaseException | None = None,
-        interrupt_at_step: int | None = None,
-        reset_error: BaseException | None = None,
-    ) -> None:
-        self.spec_data = spec or {"achieved_rate_hz": 15.0, "tick_jitter_ms": 0.5}
-        self.actions: list[np.ndarray] = []
-        self.resets = 0
-        self.closed = False
-        self.observations: list[dict[str, Any]] = []
-        self._warnings = list(warnings)
-        self._pending_warnings: list[str] = []
-        self._error_at_step = error_at_step
-        self._error = error or Disconnected("station lost")
-        self._interrupt_at_step = interrupt_at_step
-        self._reset_error = reset_error
-
-    def reset(self) -> dict[str, Any]:
-        self.resets += 1
-        if self._reset_error is not None:
-            raise self._reset_error
-        observation = make_observation(seed=self.resets)
-        self.observations.append(observation)
-        return observation
-
-    def step(self, action: object = None) -> dict[str, Any]:
-        self.actions.append(np.asarray(action, dtype=np.float64))
-        count = len(self.actions)
-        if self._interrupt_at_step == count:
-            raise KeyboardInterrupt
-        if self._error_at_step == count:
-            raise self._error
-        if self._warnings:
-            self._pending_warnings.append(self._warnings.pop(0))
-        observation = make_observation(seed=100 + count)
-        self.observations.append(observation)
-        return observation
-
-    def spec(self) -> dict[str, Any]:
-        return dict(self.spec_data)
-
-    @property
-    def last_warnings(self) -> list[str]:
-        warnings, self._pending_warnings = self._pending_warnings, []
-        return warnings
-
-    def close(self) -> None:
-        self.closed = True
-
-    def __enter__(self) -> FakeRobot:
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
-
-
-class ChunkPolicy:
-    """A scripted policy double: each ``infer`` returns the next fixed chunk."""
-
-    def __init__(self, chunks: Sequence[np.ndarray]) -> None:
-        if not chunks:
-            raise ValueError("at least one chunk is required")
-        self.chunks = [np.asarray(chunk, dtype=np.float64) for chunk in chunks]
-        self.calls = 0
-        self.observations: list[dict[str, Any]] = []
-
-    def infer(self, observation: dict[str, Any]) -> dict[str, np.ndarray]:
-        self.observations.append(dict(observation))
-        chunk = self.chunks[min(self.calls, len(self.chunks) - 1)]
-        self.calls += 1
-        return {"actions": chunk.copy()}
 
 
 class FakeClock:
     """A monotonic clock that advances by a fixed step on every read."""
 
-    def __init__(self, step_s: float = 0.001, start_s: float = 0.0) -> None:
-        self._now = start_s
-        self._step = step_s
+    def __init__(self, step_s: float = 0.01) -> None:
+        self.now = 0.0
+        self.step_s = step_s
 
     def __call__(self) -> float:
-        value = self._now
-        self._now += self._step
+        value = self.now
+        self.now += self.step_s
         return value
+
+
+class FakePolicy:
+    """A scripted policy: each ``infer`` returns the next chunk."""
+
+    def __init__(self, chunks: Sequence[np.ndarray], metadata: Optional[Mapping[str, Any]] = None) -> None:
+        if not chunks:
+            raise ValueError("at least one chunk is required")
+        self.chunks = [np.asarray(chunk, dtype=np.float32) for chunk in chunks]
+        self.calls = 0
+        self.requests: List[Mapping[str, Any]] = []
+        self._metadata = dict(metadata or {"checkpoint": "fake"})
+
+    def infer(self, request: Mapping[str, Any]) -> Dict[str, np.ndarray]:
+        self.requests.append(dict(request))
+        chunk = self.chunks[min(self.calls, len(self.chunks) - 1)]
+        self.calls += 1
+        return {"actions": chunk.copy()}
+
+    def metadata(self) -> Mapping[str, Any]:
+        return dict(self._metadata)
+
+
+class FakeRobot:
+    """A ``RobotPort`` double that records actions and can inject a failure."""
+
+    def __init__(
+        self,
+        observations: Optional[Sequence[RobotObservation]] = None,
+        warnings: Optional[Sequence[Sequence[str]]] = None,
+        error_at_step: Optional[int] = None,
+    ) -> None:
+        self._observations = list(observations or [])
+        self._warnings = [list(step) for step in (warnings or [])]
+        self._error_at_step = error_at_step
+        self.actions: List[np.ndarray] = []
+        self.cycle_starts: List[float] = []
+        self.resets = 0
+        self.closed = False
+
+    def reset(self) -> RobotObservation:
+        self.resets += 1
+        return self._observation(0)
+
+    def step(self, action: np.ndarray, cycle_started_s: float) -> RobotObservation:
+        self.actions.append(np.asarray(action).copy())
+        self.cycle_starts.append(cycle_started_s)
+        count = len(self.actions)
+        if self._error_at_step == count:
+            raise RuntimeError("injected station failure")
+        return self._observation(count)
+
+    def drain_warnings(self) -> List[str]:
+        if not self._warnings:
+            return []
+        return self._warnings.pop(0)
+
+    def details(self) -> Dict[str, str]:
+        return {"stack": "fake"}
+
+    def close(self) -> None:
+        self.closed = True
+
+    def _observation(self, index: int) -> RobotObservation:
+        if index < len(self._observations):
+            return self._observations[index]
+        return make_observation(seed=index)

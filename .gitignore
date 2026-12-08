@@ -1,8 +1,9 @@
 .venv/
+.uv-cache/
 __pycache__/
 *.pyc
 .mypy_cache/
 .ruff_cache/
 runs/
-videos/
-*.mp4
+vendor/
+*.npz

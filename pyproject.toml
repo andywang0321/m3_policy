@@ -1,37 +1,30 @@
-# Scratch M3 project: policy-in-the-loop evaluation for the neodroid station.
-# This is deliberately outside the neodroid workspace; the shipped client stays
-# lightweight and this project owns the openpi policy dependency.
 [project]
 name = "m3-policy"
-version = "0.1.0"
-description = "π0.5-DROID policy runner and qualitative evaluation harness for neodroid."
-requires-python = ">=3.10"
+version = "0.2.0"
+description = "Chopper-only π0.5-DROID rollout runner and DROID baseline bridge for neodroid."
+requires-python = ">=3.8"
 dependencies = [
-    "numpy>=1.24",
-    "pillow>=10.0",
-    "neodroid-threepio",
+    "numpy>=1.24,<2.0",
+    "openpi-client==0.1.2",
 ]
 
 [dependency-groups]
 dev = ["ruff", "mypy"]
 
-[tool.uv.sources]
-neodroid-threepio = { path = "../neodroid/packages/neodroid-threepio", editable = true }
-neodroid-protocol = { path = "../neodroid/packages/neodroid-protocol", editable = true }
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/m3_policy"]
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_policy"]
+
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py38"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["UP006", "UP007", "UP035", "UP045"]
 
 [tool.mypy]
 python_version = "3.10"

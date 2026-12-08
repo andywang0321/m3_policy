@@ -1,0 +1,106 @@
+"""Official DROID stack adapter: ``droid.robot_env.RobotEnv`` + camera bridge."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import time
+from typing import Any, Dict, List, Optional, Sequence
+
+import numpy as np
+
+from .types import RobotObservation
+
+CONTROL_HZ = 15.0
+PERIOD_S = 1.0 / CONTROL_HZ
+
+
+class OfficialRobot:
+    """The DROID app's ``RobotEnv`` behind the shared ``RobotPort``."""
+
+    def __init__(self) -> None:
+        # Imported here, not at module scope: the module must be importable on
+        # hosts that do not have the DROID application environment.
+        from droid.robot_env import RobotEnv
+
+        self._env = RobotEnv(
+            action_space="joint_velocity",
+            gripper_action_space="position",
+            do_reset=False,
+        )
+
+    def reset(self) -> RobotObservation:
+        """Move to the DROID reset pose and return the first observation."""
+        self._env.reset()
+        return self._observe()
+
+    def step(self, action: np.ndarray, cycle_started_s: float) -> RobotObservation:
+        """Send one joint-velocity action, pace to 15 Hz, then observe."""
+        self._env.step(np.asarray(action, dtype=np.float32))
+        remaining = PERIOD_S - (time.monotonic() - cycle_started_s)
+        if remaining > 0:
+            time.sleep(remaining)
+        return self._observe()
+
+    def drain_warnings(self) -> List[str]:
+        """The official client has no warning channel; failures raise."""
+        return []
+
+    def details(self) -> Dict[str, str]:
+        """Provenance for ``run.json``."""
+        return {
+            "stack": "official",
+            "robot_env": "droid.robot_env.RobotEnv",
+            "action_space": "joint_velocity",
+            "gripper_action_space": "position",
+            "control_hz": f"{CONTROL_HZ:g}",
+            "droid_root": os.environ.get("DROID_ROOT", ""),
+            "camera_bridge_url": os.environ.get("DROID_CAMERA_BRIDGE_URL", ""),
+        }
+
+    def close(self) -> None:
+        """Stop the remote camera reader; the NUC owns the arm."""
+        with contextlib.suppress(Exception):
+            self._env.camera_reader.disable_cameras()
+
+    def _observe(self) -> RobotObservation:
+        raw = self._env.get_observation()
+        images = raw["image"]
+        wrist = _image(images, ("wrist",))
+        exterior = _image(images, ("exterior", "scene", "left"))
+        state = raw["robot_state"]
+        return RobotObservation(
+            wrist_image=_rgb(wrist),
+            exterior_image=_rgb(exterior),
+            joint_position=np.asarray(state["joint_positions"], dtype=np.float32).reshape(7),
+            gripper_position=float(state["gripper_position"]),
+        )
+
+
+def _image(images: Dict[str, np.ndarray], needles: Sequence[str]) -> np.ndarray:
+    for needle in needles:
+        for key, image in images.items():
+            if needle in key and not (needle == "left" and "wrist" in key):
+                return np.asarray(image)
+    raise KeyError(f"no camera image matching {needles!r}; got {sorted(images)}")
+
+
+def _rgb(image: np.ndarray) -> np.ndarray:
+    # The bridge deliberately serves BGR, matching DROID's ZED convention.
+    return np.ascontiguousarray(image[..., :3][..., ::-1])
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the official-stack entry point."""
+    from .cli import main as run_main
+
+    def factory(args: Any) -> OfficialRobot:
+        if not os.environ.get("DROID_CAMERA_BRIDGE_URL"):
+            os.environ["DROID_CAMERA_BRIDGE_URL"] = args.bridge_url.rstrip("/") + "/frame"
+        return OfficialRobot()
+
+    return run_main(factory, "official", argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
