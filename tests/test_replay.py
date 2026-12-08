@@ -54,6 +54,14 @@ class TestRunReplay(unittest.TestCase):
         self.assertEqual(robot.actions[1][0], -2.0)
         self.assertEqual(result.steps[0].action[-1], 0.6)
 
+    def test_records_the_pre_action_observation(self) -> None:
+        robot = FakeRobot()
+        actions = tuple(replay.ReplayAction(index, tuple([0.0] * 8)) for index in range(3))
+        result = replay.run_replay(robot, actions)
+        positions = [step.joint_position[0] for step in result.steps]
+        for observed, expected in zip(positions, [0.0, 0.1, 0.2]):
+            self.assertAlmostEqual(observed, expected)
+
     def test_partial_trace_on_expected_failure(self) -> None:
         robot = FakeRobot(error_at_step=2)
         actions = (
@@ -63,7 +71,7 @@ class TestRunReplay(unittest.TestCase):
         )
         result = replay.run_replay(robot, actions)
         self.assertIn("RuntimeError: injected station failure", result.error or "")
-        self.assertEqual(len(result.steps), 1)
+        self.assertEqual(len(result.steps), 2)
 
 
 class TestMain(unittest.TestCase):
@@ -101,11 +109,11 @@ class TestMain(unittest.TestCase):
             self.assertEqual(code, 1)
             run_dir = list(out.glob("replay-neodroid-*"))[0]
             payload = json.loads((run_dir / "replay.json").read_text())
-            self.assertEqual(payload["n_steps"], 1)
+            self.assertEqual(payload["n_steps"], 2)
             self.assertIn("injected station failure", payload["error"])
             with (run_dir / "replay_steps.csv").open() as stream:
                 rows = list(csv.reader(stream))
-            self.assertEqual(len(rows), 2)
+            self.assertEqual(len(rows), 3)
 
     def test_max_steps_truncates_the_sequence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

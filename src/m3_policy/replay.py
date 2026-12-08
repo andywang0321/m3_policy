@@ -12,14 +12,14 @@ import csv
 import datetime
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
 import numpy as np
 
 from .manifest import new_run_dir, write_steps_csv
-from .types import RobotPort, StepRecord
+from .types import RobotObservation, RobotPort, StepRecord
 
 CONTROL_HZ = 15.0
 ACTION_COLUMNS = tuple(f"action_{index}" for index in range(8))
@@ -72,9 +72,18 @@ def run_replay(
     records = []
     error = None
     try:
-        robot.reset()
+        observation = robot.reset()
         for item in actions:
-            records.append(_replay_step(robot, item, started, clock))
+            cycle_started = clock()
+            record = _pre_action_record(item, observation, started, cycle_started)
+            records.append(record)
+            step_started = clock()
+            observation = robot.step(np.asarray(item.action, dtype=np.float64), cycle_started)
+            records[-1] = replace(
+                record,
+                step_ms=(clock() - step_started) * 1000.0,
+                warnings=tuple(robot.drain_warnings()),
+            )
     except KeyboardInterrupt:
         raise
     except Exception as exc:  # expected station failures become a result value
@@ -82,26 +91,23 @@ def run_replay(
     return ReplayResult(steps=tuple(records), duration_s=clock() - started, error=error)
 
 
-def _replay_step(
-    robot: RobotPort,
+def _pre_action_record(
     item: ReplayAction,
+    observation: RobotObservation,
     started: float,
-    clock: Callable[[], float],
+    cycle_started: float,
 ) -> StepRecord:
-    cycle_started = clock()
-    step_started = clock()
-    observation = robot.step(np.asarray(item.action, dtype=np.float64), cycle_started)
-    step_ms = (clock() - step_started) * 1000.0
+    # steps.csv stores the observation before the action, so replay must too.
     return StepRecord(
         step=item.step,
         t_wall_s=cycle_started - started,
         inferred=False,
         policy_infer_ms=0.0,
-        step_ms=step_ms,
+        step_ms=0.0,
         action=item.action,
         joint_position=tuple(float(value) for value in observation.joint_position),
         gripper_position=float(observation.gripper_position),
-        warnings=tuple(robot.drain_warnings()),
+        warnings=(),
     )
 
 
