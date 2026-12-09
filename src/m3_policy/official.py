@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import os
-import time
 from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
-from .types import RobotObservation
+from .types import JOINT_COUNT, RobotObservation
 
 CONTROL_HZ = 15.0
-PERIOD_S = 1.0 / CONTROL_HZ
 
 
 class OfficialRobot:
@@ -34,13 +32,13 @@ class OfficialRobot:
         self._env.reset()
         return self._observe()
 
-    def step(self, action: np.ndarray, cycle_started_s: float) -> RobotObservation:
-        """Send one joint-velocity action, pace to 15 Hz, then observe."""
-        self._env.step(np.asarray(action, dtype=np.float32))
-        remaining = PERIOD_S - (time.monotonic() - cycle_started_s)
-        if remaining > 0:
-            time.sleep(remaining)
+    def observe(self) -> RobotObservation:
+        """Read the fresh DROID state at the start of a cycle."""
         return self._observe()
+
+    def step(self, action: np.ndarray) -> None:
+        """Send one joint-velocity action; the shared runner owns the pacing."""
+        self._env.step(np.asarray(action, dtype=np.float32))
 
     def drain_warnings(self) -> List[str]:
         """The official client has no warning channel; failures raise."""
@@ -54,6 +52,7 @@ class OfficialRobot:
             "action_space": "joint_velocity",
             "gripper_action_space": "position",
             "control_hz": f"{CONTROL_HZ:g}",
+            "joint_target": "reconstructed",
             "droid_root": os.environ.get("DROID_ROOT", ""),
             "camera_bridge_url": os.environ.get("DROID_CAMERA_BRIDGE_URL", ""),
         }
@@ -69,11 +68,13 @@ class OfficialRobot:
         wrist = _image(images, ("wrist",))
         exterior = _image(images, ("exterior", "scene", "left"))
         state = raw["robot_state"]
+        velocity = state.get("joint_velocities")
         return RobotObservation(
             wrist_image=_rgb(wrist),
             exterior_image=_rgb(exterior),
-            joint_position=np.asarray(state["joint_positions"], dtype=np.float32).reshape(7),
+            joint_position=np.asarray(state["joint_positions"], dtype=np.float32).reshape(JOINT_COUNT),
             gripper_position=float(state["gripper_position"]),
+            joint_velocity=None if velocity is None else np.asarray(velocity, dtype=np.float32).reshape(JOINT_COUNT),
         )
 
 

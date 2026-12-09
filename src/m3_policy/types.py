@@ -8,6 +8,7 @@ loaded there too.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import nan
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 try:
@@ -21,11 +22,18 @@ JOINT_COUNT = 7
 
 
 class RobotPort(Protocol):
-    """The narrow robot surface the shared runner needs."""
+    """The narrow robot surface the shared runner needs.
+
+    ``reset`` establishes the episode pose; ``observe`` supplies the
+    observation for the start of a cycle; ``step`` only sends the action (the
+    runner paces the cycle, not the adapter).
+    """
 
     def reset(self) -> RobotObservation: ...
 
-    def step(self, action: np.ndarray, cycle_started_s: float) -> RobotObservation: ...
+    def observe(self) -> RobotObservation: ...
+
+    def step(self, action: np.ndarray) -> None: ...
 
     def drain_warnings(self) -> List[str]: ...
 
@@ -44,12 +52,18 @@ class PolicyPort(Protocol):
 
 @dataclass(frozen=True)
 class RobotObservation:
-    """A stack-independent observation: two RGB images plus proprioception."""
+    """A stack-independent observation: two RGB images plus proprioception.
+
+    ``joint_velocity`` and ``joint_target`` are optional because the official
+    stack has neither; adapters that have station ground truth fill them.
+    """
 
     wrist_image: np.ndarray
     exterior_image: np.ndarray
     joint_position: np.ndarray
     gripper_position: float
+    joint_velocity: Optional[np.ndarray] = None
+    joint_target: Optional[np.ndarray] = None
 
     def __post_init__(self) -> None:
         joint = np.asarray(self.joint_position)
@@ -61,6 +75,10 @@ class RobotObservation:
             array = np.asarray(image)
             if array.ndim != 3 or array.shape[2] < 3:
                 raise ValueError(f"{name} must be (height, width, channels>=3), got {array.shape}")
+        for name in ("joint_velocity", "joint_target"):
+            value = getattr(self, name)
+            if value is not None and np.asarray(value).shape != (JOINT_COUNT,):
+                raise ValueError(f"{name} must have shape ({JOINT_COUNT},) or be None, got {np.asarray(value).shape}")
 
 
 @dataclass(frozen=True)
@@ -82,7 +100,14 @@ class EpisodeConfig:
 
 @dataclass(frozen=True)
 class StepRecord:
-    """One executed station step, before the next observation was used."""
+    """One executed station step, before the next observation was used.
+
+    ``t_wall_s`` is the cycle start (observation time), ``t_apply_s`` the
+    command send time, both monotonic since episode start. ``hold_prev_ms`` is
+    the measured interval since the previous command (``-1`` on the first
+    row). ``step_ms`` is the ``robot.step`` call duration only. The new fields
+    have defaults so older constructors keep working.
+    """
 
     step: int
     t_wall_s: float
@@ -93,6 +118,10 @@ class StepRecord:
     joint_position: Tuple[float, ...]
     gripper_position: float
     warnings: Tuple[str, ...]
+    t_apply_s: float = nan
+    hold_prev_ms: float = -1.0
+    joint_velocity: Tuple[float, ...] = ()
+    joint_target: Tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)

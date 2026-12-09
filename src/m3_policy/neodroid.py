@@ -6,16 +6,24 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .types import RobotObservation
+from .types import JOINT_COUNT, RobotObservation
 
 WRIST_KEY = "observation/wrist_image_left"
 EXTERIOR_KEY = "observation/exterior_image_1_left"
 JOINT_KEY = "observation/joint_position"
 GRIPPER_KEY = "observation/gripper_position"
+JOINT_VELOCITY_KEY = "observation/joint_velocity"
+JOINT_TARGET_KEY = "observation/joint_target"
 
 
 class NeodroidRobot:
-    """The neodroid client behind the shared ``RobotPort``."""
+    """The neodroid client behind the shared ``RobotPort``.
+
+    The station owns the 15 Hz cadence and blocks its ``step`` to its grid, so
+    the runner's remaining sleep is zero here. The returned observation is
+    cached: ``reset`` and ``step`` replace it, ``observe`` returns it without a
+    second round trip.
+    """
 
     def __init__(self, host: str, port: int, rate: float = 15.0) -> None:
         # Imported here so shared modules and tests never need the client venv.
@@ -25,15 +33,22 @@ class NeodroidRobot:
         self._host = host
         self._port = port
         self._rate = rate
+        self._cache: Optional[RobotObservation] = None
 
     def reset(self) -> RobotObservation:
-        """Reset the station and return tick-zero."""
-        return _extract(self._robot.reset())
+        """Reset the station, cache tick-zero, and return it."""
+        self._cache = _extract(self._robot.reset())
+        return self._cache
 
-    def step(self, action: np.ndarray, cycle_started_s: float) -> RobotObservation:
-        """Send one action; the station owns the 15 Hz cadence."""
-        del cycle_started_s
-        return _extract(self._robot.step(np.asarray(action, dtype=np.float64)))
+    def observe(self) -> RobotObservation:
+        """Return the observation cached by the last ``reset`` or ``step``."""
+        if self._cache is None:
+            raise RuntimeError("observe called before reset")
+        return self._cache
+
+    def step(self, action: np.ndarray) -> None:
+        """Send one action; the station paces it, and its observation replaces the cache."""
+        self._cache = _extract(self._robot.step(np.asarray(action, dtype=np.float64)))
 
     def drain_warnings(self) -> List[str]:
         """Return and drain the station's warnings since the last read."""
@@ -50,6 +65,7 @@ class NeodroidRobot:
             "station": str(manifest.station),
             "api_version": str(manifest.api_version),
             "control_rate_hz": f"{manifest.rate_hz:g}",
+            "joint_target": "measured",
         }
 
     def close(self) -> None:
@@ -77,9 +93,17 @@ def _extract(observation: Mapping[str, Any]) -> RobotObservation:
     return RobotObservation(
         wrist_image=np.asarray(observation[WRIST_KEY]),
         exterior_image=np.asarray(observation[EXTERIOR_KEY]),
-        joint_position=np.asarray(observation[JOINT_KEY], dtype=np.float32).reshape(7),
+        joint_position=np.asarray(observation[JOINT_KEY], dtype=np.float32).reshape(JOINT_COUNT),
         gripper_position=float(gripper[0]),
+        joint_velocity=_optional_vector(observation.get(JOINT_VELOCITY_KEY)),
+        joint_target=_optional_vector(observation.get(JOINT_TARGET_KEY)),
     )
+
+
+def _optional_vector(value: Any) -> Optional[np.ndarray]:
+    if value is None:
+        return None
+    return np.asarray(value, dtype=np.float32).reshape(JOINT_COUNT)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
