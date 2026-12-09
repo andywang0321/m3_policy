@@ -57,12 +57,19 @@ class _FakeDroidEnv:
 
 
 class _FakeThreepioRobot:
+    declared_observations: dict = {}
+
     def __init__(self, host: str, port: int, rate: float) -> None:
         self.host = host
         self.port = port
         self.rate = rate
         self.actions = []
-        self.manifest = SimpleNamespace(station="droid", api_version="1.0", rate_hz=15.0)
+        self.manifest = SimpleNamespace(
+            station="droid",
+            api_version="1.0",
+            rate_hz=15.0,
+            observations=dict(self.declared_observations),
+        )
         self._warnings = ["late_action"]
         self._extra: dict = {}
 
@@ -92,6 +99,11 @@ class _FakeThreepioRobot:
 
 
 class _FakeThreepioWithTargets(_FakeThreepioRobot):
+    declared_observations = {
+        "observation/joint_velocity": object(),
+        "observation/joint_target": object(),
+    }
+
     def __init__(self, host: str, port: int, rate: float) -> None:
         super().__init__(host, port, rate)
         self._extra = {
@@ -193,23 +205,17 @@ class TestNeodroidAdapter(unittest.TestCase):
         self.assertEqual(details["control_rate_hz"], "15")
         self.assertEqual(details["joint_target"], "reconstructed")
 
-    def test_details_joint_target_is_honest_before_and_after_a_plain_observation(self) -> None:
+    def test_details_reports_reconstructed_when_the_station_declares_no_target(self) -> None:
         with _with_threepio():
             robot = NeodroidRobot("10.42.0.1", 9090, 15.0)
-            before = robot.details()["joint_target"]
-            robot.reset()
-            after = robot.details()["joint_target"]
-        self.assertEqual(before, "reconstructed")
-        self.assertEqual(after, "reconstructed")
+            details = robot.details()["joint_target"]
+        self.assertEqual(details, "reconstructed")
 
-    def test_details_reports_measured_target_once_it_arrives(self) -> None:
+    def test_details_reports_measured_when_the_station_declares_the_key(self) -> None:
         with _with_threepio(_FakeThreepioWithTargets):
             robot = NeodroidRobot("10.42.0.1", 9090, 15.0)
-            before = robot.details()["joint_target"]
-            robot.reset()
-            after = robot.details()["joint_target"]
-        self.assertEqual(before, "reconstructed")
-        self.assertEqual(after, "measured")
+            details = robot.details()["joint_target"]
+        self.assertEqual(details, "measured")
 
     def test_observe_returns_the_cached_observation(self) -> None:
         with _with_threepio():
