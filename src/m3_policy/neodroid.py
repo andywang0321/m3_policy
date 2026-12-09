@@ -19,10 +19,13 @@ JOINT_TARGET_KEY = "observation/joint_target"
 class NeodroidRobot:
     """The neodroid client behind the shared ``RobotPort``.
 
-    The station owns the 15 Hz cadence and blocks its ``step`` to its grid, so
-    the runner's remaining sleep is zero here. The returned observation is
-    cached: ``reset`` and ``step`` replace it, ``observe`` returns it without a
-    second round trip.
+    In clock cadence the station owns the 15 Hz grid and blocks its ``step`` to
+    it, so the returned observation is cached: ``reset`` and ``step`` replace
+    it, ``observe`` returns it without a second round trip. In client cadence
+    the runner owns the period and the station answers each step immediately,
+    so the cached observation is one hold stale at the next cycle start;
+    ``observe`` sends a hold (``step(None)``, which reuses the previous target)
+    to fetch the fresh observation the policy must see.
     """
 
     def __init__(self, host: str, port: int, rate: float = 15.0) -> None:
@@ -37,6 +40,10 @@ class NeodroidRobot:
         # The manifest is the contract: the station declares its observation keys up front,
         # and run.json is written before the episode, so this is a capability statement.
         self._declares_joint_target = JOINT_TARGET_KEY in self._robot.manifest.observations
+        # The spec is the timing contract (T6): a station that predates the field
+        # is clock-paced, which is exactly today's behaviour. Read once; it does
+        # not change within a session.
+        self._cadence = str(self._robot.spec().get("cadence", "clock"))
 
     def reset(self) -> RobotObservation:
         """Reset the station, cache tick-zero, and return it."""
@@ -44,9 +51,16 @@ class NeodroidRobot:
         return self._cache
 
     def observe(self) -> RobotObservation:
-        """Return the observation cached by the last ``reset`` or ``step``."""
+        """Return the observation for the start of a cycle.
+
+        Clock cadence reuses the cache from ``reset``/``step``; client cadence
+        sends a hold step for a fresh observation, because the station answered
+        the previous command immediately and the cache is a hold stale.
+        """
         if self._cache is None:
             raise RuntimeError("observe called before reset")
+        if self._cadence == "client":
+            self._cache = _extract(self._robot.step(None))
         return self._cache
 
     def step(self, action: np.ndarray) -> None:
@@ -68,6 +82,7 @@ class NeodroidRobot:
             "station": str(manifest.station),
             "api_version": str(manifest.api_version),
             "control_rate_hz": f"{manifest.rate_hz:g}",
+            "cadence": self._cadence,
             "joint_target": "measured" if self._declares_joint_target else "reconstructed",
         }
 
