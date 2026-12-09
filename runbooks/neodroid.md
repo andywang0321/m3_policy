@@ -108,6 +108,7 @@ mkdir -p vendor
 scp 'bb8:~/neodroid/dist/neodroid_protocol-*.whl' vendor/
 scp 'bb8:~/neodroid/dist/neodroid_threepio-*.whl' vendor/
 uv pip install --find-links vendor neodroid-threepio
+uv pip install --python .venv/bin/python "typing-extensions>=4.4"
 
 python -c "import threepio; print(threepio.__version__)"
 ```
