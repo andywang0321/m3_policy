@@ -28,6 +28,8 @@ chopper (10.42.0.2)                              bb8 (10.42.0.1)
 
 - [Official DROID stack](runbooks/official.md)
 - [neodroid stack](runbooks/neodroid.md)
+- [Next session: fixed loop and pace-controlled replay](runbooks/next-session.md) —
+  the session plan and the A1/D0/B1/C1/D1/E1/E2 experiment matrix
 
 Use one arm owner at a time. Both runbooks start with the same conditions and
 use the same prompt, scene, camera resolution, `open_loop_horizon=8`, and

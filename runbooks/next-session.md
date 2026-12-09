@@ -10,11 +10,12 @@ This is the single procedure for the session. It uses the two stack runbooks
 ([official](official.md), [neodroid](neodroid.md)) for setup detail and only
 restates what the session needs.
 
-**Marks.** Numbers marked **[R]** are quoted from the design, the diagnosis, or
-the analysis and were not measured for this runbook. Numbers marked **[V]** were
-recomputed from the copies of the old runs in this workspace; the command is in
-§7. Commands marked **[R]** use T2 (replay pacing) or T6 (client-paced station),
-which are still on their branches; see the next section.
+**Marks.** Numbers marked **[R]** are predictions or quoted from the design,
+the diagnosis, or the analysis and were not measured on hardware. Numbers
+marked **[V]** were recomputed from the copies of the old runs in this
+workspace; the command is in §7. The merged code and CLI are **[V]** on the
+laptop `main`; the bench behaviour of each command remains **[R]** until it
+runs. See "Code state".
 
 ## Goal: two decisions in one session
 
@@ -38,7 +39,7 @@ which are still on their branches; see the next section.
 | **B1** | neodroid | fixed-loop policy, 4 runs × 600, client-paced station | cadence 66.7/85; joint RMS vs A1 0.02–0.06 rad [R] |
 | **C1** | neodroid | replay A1, `--pace source` | joint RMS 0.04–0.08 rad (M2b matched-rate floor 0.0425); mean \|dz\| 1–3 cm [R] |
 | **D1** | neodroid | replay old A0, `--pace source` | 6–35 % (mean ~22 %) reduction vs D2; residual 4–7 cm, joint RMS 0.06–0.08 [R] |
-| **E1** | neodroid | replay old A0, `--track-target --pace source` | tracking RMS vs commanded target 0.002–0.005 rad; max \|dz\| 1–2 cm [R] |
+| **E1** | neodroid | replay old A0, `--track-target --pace source` | joint RMS vs source 0.002–0.005 rad (M2b comparator); max \|dz\| 1–2 cm; `trackRMS` is a diagnostic only [R] |
 | **E2** | neodroid | replay A1, `--track-target --pace source` | same as E1 [R] |
 
 `A0` = the four old runs on disk: `official-20261208T234709Z`,
@@ -49,24 +50,28 @@ early abort; report that pair separately, never averaged into D1.
 no rerun and are the control for D1. `--pace fixed` is an optional control
 only, not the like-for-like mode.
 
-## Code state: T1 and T3 are merged; T2 and T6 are pending
+## Code state: all four changes are merged
 
-- **T1 (loop + instrumentation)** is merged to `m3_policy` `main` at
-  **798002a**. The CSV columns and `hold_prev_ms` exist on `main`.
-- **T3 (`observation/joint_target`)** is merged to neodroid `main` at
-  **e3eab60**. After the wheels are rebuilt (§3.6), `run.json.robot.joint_target`
-  can read `measured`.
-- **T2 (replay `--pace`/`--hold-ms`/`--track-target`)** and **T6 (station
-  `[server] cadence = "client"`)** are still on their branches. The lead merges
-  them before the session and sends the verified flag output.
-- This runbook was written before the T2/T6 merges. Treat every `[R]` command
-  as unverified until the gates in §3.5 (T2) and §5.2 (T6) pass.
+- **T1 (loop + instrumentation)** — `m3_policy` `main` `798002a`; **T2
+  (`--pace`/`--hold-ms`/`--track-target`)** — `main` `d8d7fd2`; **T7 (fresh
+  observe in client cadence)** — `main` `6daebd7`. `m3_policy` `main` passes
+  the full offline check (87 tests, ruff, ty) [V].
+- **T3 (`observation/joint_target`)** — neodroid `main` `e3eab60`; **T6
+  (`[server] cadence = "client"`)** — neodroid `main` `b28ccd8`; the neodroid
+  full check passes (282 artoo tests) [V]. The additive contract notes are in
+  `neodroid/docs/contract.md`.
+- The lead verified the merged CLI on `main`: `--pace {source,fixed}`,
+  `--hold-ms`, `--track-target` are in `replay --help`; `CSV_HEADER` has 38
+  columns ending in `joint_target_0..6` [V].
+- The gates in §3.5 and §5.2 are still worth running on the bench checkouts:
+  they prove the sync, not the merge. Hardware behaviour remains `[R]` until
+  the runs below.
 
 Consequences for the operator:
 
-- If a gate fails, **stop**. Do not run the old fixed 15 Hz replay and present
-  it as D1/C1; that measurement is the control D2, not a replay at the
-  source's rate.
+- If a gate fails, the bench checkout is not the merged code: **stop**. Do not
+  run the old fixed 15 Hz replay and present it as D1/C1; that measurement is
+  the control D2, not a replay at the source's rate.
 - The old 88.8 ms cadence and the old 15 Hz clock replay are the artefacts this
   session exists to remove, not fallbacks.
 
@@ -104,9 +109,9 @@ first rollout:
   wrong; re-run the model.
 - D1 < 10 %: the rate is not the cause, or pacing was not achieved; check the
   `hold_prev_ms` clusters before interpreting.
-- E1/E2 track to ~mrad but the offset is still cm: the reconstruction/sampling
-  phase is wrong, not the controller. E1/E2 tracking RMS > 0.01 rad implicates
-  the state/feedback path.
+- E1/E2 joint RMS vs source is ~mrad but the offset is still cm: the
+  reconstruction/sampling phase is wrong, not the controller. A joint RMS
+  vs source > 0.01 rad implicates the state/feedback path.
 
 ### Success criteria (write these into the session log first)
 
@@ -117,17 +122,19 @@ first rollout:
 | D0 | mean and final \|dz\| < 1 cm; if not, stop and fix the pacing reconstruction or replay tool before D1 |
 | C1 | joint RMS 0.04–0.08 rad (M2b matched-rate floor 0.0425); mean \|dz\| 1–3 cm. A value below 0.02 is surprising and should be checked for a replay bug |
 | D1 | pre-register 6–35 % (mean ~22 %) reduction vs D2; > 60 % overturns the rate model; < 10 % means the rate is not the cause or pacing failed; the achieved `hold_prev_ms` clusters must be 27.7 / 88.9 / 148.7 ms for the result to count |
-| E1/E2 | tracking RMS against the commanded target 0.002–0.005 rad; max \|dz\| vs source 1–2 cm; a tracking RMS > 0.01 rad implicates the state/feedback path |
+| E1/E2 | joint RMS vs source 0.002–0.005 rad (M2b comparator); max \|dz\| vs source 1–2 cm; a joint RMS > 0.01 rad implicates the state/feedback path; `trackRMS` (q − target at the same observation) is reported as a diagnostic, not a pass/fail |
 | A1 vs B1 | report min/final flange and fingertip z, fingertip-to-block-top clearance, and the per-run video call; FK spread is ≤ 2.7 cm, so FK alone cannot support a hover claim |
 
 **Comparators.** Joint RMS is the M2b comparator: over paired steps and the
-seven joints, RMS of `q_replay - q_source`. Tracking RMS is the E1/E2 metric:
-RMS of `q_realized − commanded target`, where the realized joint for command
-`k` is the observation on row `k+1` and the target is row `k`'s
-`joint_target_*` (the CSV backfills the measured target from the next
-observation). Flange and fingertip positions come from
-`investigation/explainer/tools/panda_fk.py` and the fingertip helper in
-`investigation/analysis/analyze_next_session.py` (§7.4).
+seven joints, RMS of `q_replay - q_source`; it is the pass/fail for C1/D1 and
+also for E1/E2 (the absolute-target test should make the two trajectories
+agree, not just track a target). `trackRMS` is a secondary diagnostic: RMS of
+`q_realized − joint_target` at the same observation (row `k+1`'s realized q
+versus row `k`'s backfilled measured target). The target step is 0.2 rad and
+the impedance does not reach it in one tick, so `trackRMS` is not expected at
+mrad and has no pass/fail threshold; report it. Flange and fingertip positions
+come from `investigation/explainer/tools/panda_fk.py` and the fingertip helper
+in `investigation/analysis/analyze_next_session.py` (§7.4).
 
 ## 2. Topology and the one-arm-owner order
 
@@ -178,14 +185,14 @@ commit on each machine is known and the same code produced every run.
 
 | machine | repo | must contain |
 |---|---|---|
-| laptop | `~/Projects/control-workspace/m3_policy` (main worktree) | `main` with T1 (798002a) and, after the lead merges it, T2 |
-| laptop | `~/Projects/control-workspace/neodroid` (main worktree) | `main` with T3 (e3eab60) and, after the lead merges it, T6 |
+| laptop | `~/Projects/control-workspace/m3_policy` (main worktree) | `main` with T1 (798002a), T2 (d8d7fd2), T7 (6daebd7) |
+| laptop | `~/Projects/control-workspace/neodroid` (main worktree) | `main` with T3 (e3eab60), T6 (b28ccd8) |
 | `chopper` | `/home/andy/m3_policy` | the same merged `main`; `.venv` with the rebuilt `threepio` (§3.6) |
 | `bb8` | `/home/andy/neodroid` | the same merged `main`; `.venv` with `artoo`, franky, `pyrobotiqgripper` |
 
 `bb8` does not run m3_policy. The only m3_policy file it needs is
 `bb8/camera_bridge.py`, copied to `/tmp` in step 2. `bb8` must also have the
-merged `main` with T3 and, after the lead merges it, T6.
+merged `main` with T3 and T6.
 
 ### 3.2 Preferred: push from the laptop, pull on each machine
 
@@ -201,9 +208,11 @@ git -C /Users/andywang/Projects/control-workspace/neodroid log --oneline -3 orig
 git -C /Users/andywang/Projects/control-workspace/neodroid rev-parse --short origin/main
 ```
 
-The m3_policy `origin/main` must contain 798002a and T2; the neodroid
-`origin/main` must contain e3eab60 and T6. If a merge is missing, stop and
-report it; do not improvise the code on the bench.
+The m3_policy `origin/main` must contain 798002a, d8d7fd2, and 6daebd7; the
+neodroid `origin/main` must contain e3eab60 and b28ccd8. The laptop `main` has
+them; the lead did not push, so `origin/main` may still be behind. If a merge
+is missing on the bench after the sync, stop and report it; do not improvise
+the code on the bench.
 
 If the laptop has the merges but `origin/main` does not, push them (do not
 force):
@@ -226,10 +235,10 @@ report it. Do not stash, reset, or overwrite the bench checkout.
 
 ### 3.3 Known limitation: local commits may not be pushed
 
-T1 and T3 are merged and should be on `origin/main`; T2 and T6 may exist only
-on the laptop when the session starts. If `git push` fails (no credential, no
-network, or the branch is only local), the pull above cannot work for T2/T6.
-The fallback is a file copy, which **loses the commit identity**:
+All four merges are on the laptop `main`; the lead did not push them. The
+push/pull path requires `origin/main` to have them. If `git push` fails (no
+credential, no network, or the branch is only local), the pull above cannot
+work. The fallback is a file copy, which **loses the commit identity**:
 
 ```bash
 # laptop -> chopper (m3_policy). No --delete: the bench checkout keeps its
@@ -980,11 +989,11 @@ same source-hold statistics as D1, and the replay actions are not the source
 actions (the target law changes the sent velocity), so do not pair E1 to its
 source by action stream; `replay.json.source` is authoritative.
 
-**Go/no-go:** tracking RMS against the commanded target 0.002–0.005 rad and
-max |dz| versus the source 1–2 cm (§7.5) [R: analysis §5]. A tracking RMS
-above 0.01 rad implicates the state/feedback path; mrad tracking with a
-cm-scale source offset points at the target reconstruction or the sampling
-phase, not the controller.
+**Go/no-go:** joint RMS vs source 0.002–0.005 rad and max |dz| versus the
+source 1–2 cm (§7.5) [R: analysis §5]. A joint RMS above 0.01 rad implicates
+the state/feedback path; mrad agreement with a cm-scale source offset points
+at the target reconstruction or the sampling phase, not the controller.
+`trackRMS` is printed for diagnosis only; do not fail on it.
 
 **Fallback:** if `--track-target` is missing, §3.5 failed: stop, do not fake
 the recipe with a fixed-pace replay. If the replay saturates (clipped target
@@ -1014,7 +1023,7 @@ done
 **Expected:** `replay.json` says `"pace": "source"`, `"track_target": true`,
 source-hold min/median/max about 27 / 66.7 / 126.7 ms.
 
-**Go/no-go:** same as E1: tracking RMS 0.002–0.005 rad, max |dz| 1–2 cm.
+**Go/no-go:** same as E1: joint RMS vs source 0.002–0.005 rad, max |dz| 1–2 cm; `trackRMS` is diagnostic.
 
 **Fallback:** same as E1.
 
@@ -1328,7 +1337,7 @@ Read it against the criteria in §1. D0 should show `mean|dz| < 1 cm` and a
 small joint RMS (same plant); a large D0 means the pacing reconstruction or the
 replay tool is wrong, and D1 must not be interpreted. D1 is expected to reduce
 mean/final |dz| by 6–35 % (mean ~22 %), not by 60 %; its hold clusters must be
-27.7 / 88.9 / 148.7 ms. E1/E2 `trackRMS` is expected at 0.002–0.005 rad.
+27.7 / 88.9 / 148.7 ms. E1/E2 joint RMS vs source is expected at 0.002–0.005 rad; `trackRMS` is a diagnostic.
 The D2 numbers are the rows labeled `replay-neodroid-20261209T00*`, all at the
 old 15 Hz clock. Skip any replay whose `replay.json.error` is not `null`; a
 partial trace makes the comparison meaningless. The expected ranges, the
@@ -1401,12 +1410,13 @@ session's evidence.
    A1's command intervals are not uniform (66.7 / 126.7 / ~22–27 ms) and only
    `source` replays them. `--pace fixed` is kept as a labelled optional
    control, not the like-for-like mode.
-2. **E1/E2 metric.** The design's "RMS against the commanded target" is
-   implemented as `q_realized − joint_target` with the one-row backfill
-   described in §1 (row `k+1` observation versus row `k` target). This is
-   distinct from the M2b joints-vs-source comparator used for C1/D1. If the
-   lead intends the comparator to be replay-vs-source for E as well, the
-   expected 0.002–0.005 rad figure does not apply to that metric.
+2. **E1/E2 metric.** Resolved: the pass/fail is the M2b joints-vs-source
+   comparator (`q_replay - q_source`, 0.002–0.005 rad), because E1/E2 ask
+   whether both plants track the same absolute-target stream. `trackRMS`
+   (`q_realized - joint_target` at the same observation, row `k+1` versus row
+   `k`'s backfilled target) is printed as a diagnostic; the target step is
+   0.2 rad and the impedance does not reach it in one tick, so it has no mrad
+   threshold.
 3. **B1 vs A1 reach/hover.** The design requires the call from the video plus
    the fingertip-to-block-top clearance and states that FK alone does not
    support a 5–10 cm hover. The runbook pre-registers that call in §1 and logs
