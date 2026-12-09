@@ -282,10 +282,14 @@ artifact, not the openpi cadence [R: `investigation/next-session-design.md` §0]
   stack; `run.json.robot.joint_target` says `reconstructed`.
 
 Expected for a healthy fixed-loop run: `hold_prev_ms` median 66.7 ± 2 ms,
-inference rows above 80 ms, and no uniform 88.8 ms. The ~126.7 ms hold on an
-`inferred=1` row is the cycle that ran inference; the following hold is short
-(~27 ms) because the overrun shifted the phase. That is the loop working, not
-the station truncating an action.
+normal rows 62–70 ms (p90 < 72 ms), inference rows above 80 ms, and no uniform
+88.8 ms; exclude step 0 from the cadence statistics. The observation costs
+≈21.5 ms through the camera bridge, so a normal iteration is 66.7 ms and an
+inference iteration is ~83–88 ms [R:
+`investigation/analysis/next-session-analysis.md` §1, §6]. The long hold
+(~127.7 ms) on an `inferred=1` row contains the inference; the following hold
+is short (~22 ms) because the overrun shifted the phase. That is the loop
+working, not the station truncating an action.
 
 ## 6. Rollout
 
@@ -321,7 +325,10 @@ the openpi server metadata, and `robot.joint_target` (`reconstructed` on this
 stack). `steps.csv` is the per-step action and state trace used for the A/B and
 for hover diagnosis; it carries the timing columns described above. A healthy
 600-step run takes about 40–45 s (600 × 66.7 ms plus the inference overruns),
-not the ~53 s of the old uniform 88.8 ms loop.
+not the ~53 s of the old uniform 88.8 ms loop. On a cold server the first
+inference is slow (the old step 0 took 12.0 s [R]); warm the server with one
+throwaway rollout before recording a run, and exclude step 0 from the cadence
+statistics.
 
 ## Replay diagnostic (pace-controlled)
 
@@ -358,9 +365,21 @@ python -m m3_policy.replay \
 The replay writes `runs/replay-official-.../replay_steps.csv` and
 `replay.json`. `replay.json` records `pace`, `hold_ms`, `track_target`, and
 the source-hold min/median/max; check that `pace` is `source` (not the fixed
-fallback) before reading the comparison. If the realized `joint_*` and
-`gripper_position` columns match the source trace, the controller is faithful
-at that rate; if they diverge, the plant or the state path is implicated.
+fallback) before reading the comparison. The old A0 recordings give source
+holds clustered at 27.7 / 88.9 / 148.7 ms; the replay clips them to
+[1, 500] ms, so the 905 ms camera-bridge stall in `official-20261208T234958Z`
+becomes a 500 ms hold. Report that pair separately and never average it into a
+comparison [R: `investigation/analysis/next-session-analysis.md` §2].
+
+Replaying a recording on the stack that made it is the pacing control: same
+plant, source pace, so the realized trace should match the source to within
+FK noise (mean and final |dz| < 1 cm). A nonzero result means the source-hold
+reconstruction or the replay tool is wrong, not that the plant differs. The
+next-session runbook calls this D0.
+
+If the realized `joint_*` and `gripper_position` columns match the source
+trace, the controller is faithful at that rate; if they diverge, the plant or
+the state path is implicated.
 
 ## 7. Teardown
 
@@ -391,4 +410,5 @@ runbook.
 | `RobotEnv` moves the arm unexpectedly at startup | constructor did a reset | this runner passes `do_reset=False`; check the mounted wrapper/parameters if you see otherwise |
 | `hold_prev_ms` missing from `steps.csv` | the loop branch is not in the client container | check the host checkout hash and the `-v /home/andy/m3_policy:/m3_policy:ro` mount; recreate `droid-client` |
 | `hold_prev_ms` median 88.8 ms and uniform | the old loop is still running (the adapter sleeps and observes after the paced period) | same as above; rerun the rollout, do not compare it with a neodroid run |
+| normal rows slower than 72 ms p90, or a run much slower than ~45 s | camera bridge is slow or stalling (the observation is inside the paced period) | `curl /health`; restart the bridge; record the run as a bridge outlier. One of the four old A0 runs was a bridge casualty |
 | unknown option `--pace`, `--hold-ms`, or `--track-target` | the replay branch is not on this checkout | stop; check `git rev-parse` and `replay --help`; do not run the old fixed 15 Hz replay as a like-for-like comparison |

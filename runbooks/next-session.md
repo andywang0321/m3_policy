@@ -1,100 +1,133 @@
 # Next hardware session: fixed loop and pace-controlled replay
 
 Status: plan for the next `bb8`/`chopper` bench session. Written 2026-12-08
-against `investigation/next-session-design.md` (experiment matrix §2, frozen
-interface §3, success criteria §4, decision tree §5) and
-`investigation/droid-replay-drift-diagnosis.md`.
+against `investigation/next-session-design.md` (corrected facts §0, experiment
+matrix §2, frozen interface §3, success criteria §4, decision tree §5),
+`investigation/analysis/next-session-analysis.md` (cadence, source holds, plant
+model and predictions), and `investigation/droid-replay-drift-diagnosis.md`.
 
 This is the single procedure for the session. It uses the two stack runbooks
 ([official](official.md), [neodroid](neodroid.md)) for setup detail and only
 restates what the session needs.
 
-**Marks.** Numbers marked **[R]** are quoted from the design or the diagnosis
-and were not measured for this runbook. Numbers marked **[V]** were recomputed
-from the copies of the old runs in this workspace; the command is in §7.
-Commands marked **[R]** use the new loop or the new replay flags, which are
-**not in this worktree yet**; see the next section.
+**Marks.** Numbers marked **[R]** are quoted from the design, the diagnosis, or
+the analysis and were not measured for this runbook. Numbers marked **[V]** were
+recomputed from the copies of the old runs in this workspace; the command is in
+§7. Commands marked **[R]** use T2 (replay pacing) or T6 (client-paced station),
+which are still on their branches; see the next section.
 
 ## Goal: two decisions in one session
 
-1. **Replay (plant diagnostic).** Does pacing the replay to the recording's
-   command intervals remove the 5–10 cm offset (D1), and does an
-   absolute-target replay track to mrad (E1/E2)?
+1. **Replay (plant diagnostic).** With the recording's exact command intervals,
+   how much of the 5–10 cm replay offset remains (D0, D1), and does an
+   absolute-target replay track to mrad (E1/E2)? The rate mismatch is predicted
+   to explain only ~6–35 % of the offset, so a multi-cm residual is expected;
+   a collapse would falsify the model, not the data.
 2. **Policy (the product question).** At openpi's cadence, does the official
-   stack still reach the block (A1), and does neodroid still hover (B1)? If
-   the official reference starts hovering too, the old "reach" was the
-   over-hold.
+   stack still reach, and does neodroid differ (A1/B1)? The old official
+   reference over-held every command by ~33 %, so its "reach" may be an
+   artefact. The four official and seven neodroid old policy traces differ by
+   ≤ 2.7 cm in flange/fingertip z [R: analysis §4], so a 5–10 cm *policy* hover
+   is not supported by FK; the call needs the video plus a fingertip-to-block
+   clearance (§1).
 
-| ID | stack | experiment | what it decides |
+| ID | stack | experiment | expected if the model is right |
 |---|---|---|---|
-| **A1** | official | fixed-loop policy, 4 runs × 600 steps | the reference at openpi cadence |
-| **B1** | neodroid | fixed-loop policy, 4 runs × 600 steps | closed-loop A/B at the same loop |
-| **C1** | neodroid | replay A1 at `--pace source` | like-for-like replay at A1's own intervals |
-| **D1** | neodroid | replay old A0 at `--pace source` | was the 5–10 cm offset the rate mismatch? |
-| **E1** | neodroid | replay old A0 at `--track-target --pace source` | absolute-target plant fidelity |
-| **E2** | neodroid | replay A1 at `--track-target --pace source` | same, at the policy's exact intervals |
+| **A1** | official | fixed-loop policy, 4 runs × 600 | 66.7 ms normal holds, inference cycle ~85 ms; per-chunk motion ~0.87× A0 [R: analysis §5] |
+| **D0** | official | replay old A0, `--pace source`, 2 runs × 400 | offset ≈ 0 (same plant); a nonzero D0 invalidates D1 [R: design §2] |
+| **B1** | neodroid | fixed-loop policy, 4 runs × 600, client-paced station | cadence 66.7/85; joint RMS vs A1 0.02–0.06 rad [R] |
+| **C1** | neodroid | replay A1, `--pace source` | joint RMS 0.04–0.08 rad (M2b matched-rate floor 0.0425); mean \|dz\| 1–3 cm [R] |
+| **D1** | neodroid | replay old A0, `--pace source` | 6–35 % (mean ~22 %) reduction vs D2; residual 4–7 cm, joint RMS 0.06–0.08 [R] |
+| **E1** | neodroid | replay old A0, `--track-target --pace source` | tracking RMS vs commanded target 0.002–0.005 rad; max \|dz\| 1–2 cm [R] |
+| **E2** | neodroid | replay A1, `--track-target --pace source` | same as E1 [R] |
 
 `A0` = the four old runs on disk: `official-20261208T234709Z`,
 `official-20261208T234958Z`, `official-20261208T235048Z`,
-`official-20261208T235246Z`. `D2` = the old 15 Hz replays
-(`runs/replay-neodroid-20261209T00*`); they need no rerun and are the control
-for D1. `--pace fixed` is an optional control only, not the like-for-like mode.
+`official-20261208T235246Z`. `234958Z` has a 905 ms camera-bridge stall and an
+early abort; report that pair separately, never averaged into D1.
+`D2` = the old 15 Hz replays (`runs/replay-neodroid-20261209T00*`); they need
+no rerun and are the control for D1. `--pace fixed` is an optional control
+only, not the like-for-like mode.
 
-## Code state: the loop fix and replay flags are merged branches
+## Code state: T1 and T3 are merged; T2 and T6 are pending
 
-The loop fix (T1) is on m3_policy `feat/openpi-loop`; the replay pacing and
-`--track-target` (T2) is on m3_policy `feat/replay-pace`, built on T1; the
-station `observation/joint_target` change (T3) is on neodroid
-`feat/joint-target-log`. The lead merges all three into `main` before the
-session and verifies the flags. This runbook was written in the
-`docs/next-session` worktree, which does **not** contain that code.
+- **T1 (loop + instrumentation)** is merged to `m3_policy` `main` at
+  **798002a**. The CSV columns and `hold_prev_ms` exist on `main`.
+- **T3 (`observation/joint_target`)** is merged to neodroid `main` at
+  **e3eab60**. After the wheels are rebuilt (§3.6), `run.json.robot.joint_target`
+  can read `measured`.
+- **T2 (replay `--pace`/`--hold-ms`/`--track-target`)** and **T6 (station
+  `[server] cadence = "client"`)** are still on their branches. The lead merges
+  them before the session and sends the verified flag output.
+- This runbook was written before the T2/T6 merges. Treat every `[R]` command
+  as unverified until the gates in §3.5 (T2) and §5.2 (T6) pass.
 
 Consequences for the operator:
 
-- Treat every `[R]` command as unverified until §3.5 passes on `chopper`.
-- If the §3.5 gate fails, **stop**. Do not run the old fixed 15 Hz replay and
-  present it as D1/C1; that measurement is the control D2, not a replay at the
+- If a gate fails, **stop**. Do not run the old fixed 15 Hz replay and present
+  it as D1/C1; that measurement is the control D2, not a replay at the
   source's rate.
-- The old 88.8 ms cadence and the old fixed 15 Hz replay are the artefacts
-  this session exists to remove, not fallbacks.
+- The old 88.8 ms cadence and the old 15 Hz clock replay are the artefacts this
+  session exists to remove, not fallbacks.
 
 ## 1. Decision tree: what each result means
 
-Pre-register **before A1** what counts as "reaches" and "hovers". The design
-fixes no threshold for either, and the flange is not the fingertip, so a
-block-height threshold is only a sanity check. Suggested entry in the session
-log: "reach = the minimum base-frame flange z falls at least X cm below the
-start flange z and stays there for 20 steps; hover = the minimum is within
-Y cm of the start". Choose X and Y from the old A0 and neodroid traces before
-the first rollout, and record the block-centre height as a scene note. The
-call is not post hoc.
+Pre-register **before A1** how "reaches" and "hovers" will be called. Do not
+call either from the minimum flange z: the four official and seven neodroid old
+policy traces differ by ≤ 2.7 cm in flange/fingertip z (flange min 1.8 cm,
+fingertip min 1.3 cm; final and mean 2.3–2.7 cm in the opposite direction,
+ranges overlapping) [R: analysis §4]. Write in the session log before the
+first rollout:
 
-| observation | meaning | next step |
-|---|---|---|
-| A1 reaches, B1 hovers | cadence is not the policy cause | compare the observation path (camera bridge vs direct ZED) and the gripper path, then the 1 kHz state path. Record the reach numbers that support "hovers". |
-| A1 hovers like B1 | the old reach was the 88.8 ms over-hold; the policy is the limitation; the cadence fix removes the apparent stack difference | report the A1/B1 reach table. No retune. |
-| D1 collapses: mean and final \|dz\| at least 60 % below D2 | the replay offset was the rate mismatch | the residual gap is the plant difference measured by C1/E1/E2 |
-| D1 does not collapse | the rate mismatch alone does not explain the offset | keep the data; E1/E2 still separate the controller law from the plant; report "rate not sufficient". Do not add a z-offset or retune a gain. |
-| E1/E2 track to ~mrad | the controller law is faithful at matched targets; the old drift was the open-loop relative-action integrator | report C1/D1/E1/E2 together |
-| E1/E2 drift cm-scale | the state/feedback path is genuinely different from Polymetis | record the 1 kHz franky loop (`q_d`, `dq_est`, `tau_d`) and A/B it against Polymetis. Do not apply an offset or a gain change. |
+- **reach / hover call:** from the per-run video, plus the fingertip-to-block-top
+  clearance. Log the block-top z once per run (and the block xy), the FK flange
+  z, and the FK fingertip z; the clearance is `tip_min_z − block_top_z`.
+- the camera/lighting and block start pose, held fixed across A1 and B1.
 
-The design tree does not cover "A1 reaches and B1 reaches" or "A1 hovers and
-B1 reaches". If either happens, record the numbers and report it; do not force
-a story onto it.
+**A1/B1 (policy):**
+
+| A1 | B1 | meaning | next |
+|---|---|---|---|
+| reaches | reaches | no policy stack difference at the fixed cadence; the old "hover" is not reproduced | report the reach table; the 5–10 cm was the replay, not the policy |
+| reaches | hovers | a real stack difference remains | compare the observation path (bridge vs direct ZED), the gripper path, then the 1 kHz state path |
+| hovers | reaches | the official reference got worse; a stack-independent cause | inspect the official loop/plant; do not tune neodroid |
+| hovers | hovers | the policy is the limitation | report; no retune |
+
+**Replay (D0/D1/E1/E2):**
+
+- D0 ≈ 0 (mean and final \|dz\| < 1 cm) and D1 residual 4–7 cm: the rate is a
+  minor term. E1/E2 decide whether the remaining gap is the relative-law
+  integration (E tracks to mrad) or the plant/state path (E drifts).
+- D0 nonzero: the pacing reconstruction or the replay tool is wrong. Stop and
+  fix before D1; do not interpret D1.
+- D1 collapses (> 60 % reduction): the rate dominated; the M2b transfer is
+  wrong; re-run the model.
+- D1 < 10 %: the rate is not the cause, or pacing was not achieved; check the
+  `hold_prev_ms` clusters before interpreting.
+- E1/E2 track to ~mrad but the offset is still cm: the reconstruction/sampling
+  phase is wrong, not the controller. E1/E2 tracking RMS > 0.01 rad implicates
+  the state/feedback path.
 
 ### Success criteria (write these into the session log first)
 
 | ID | criterion |
 |---|---|
-| A1 cadence | `hold_prev_ms` median 66.7 ± 2 ms; inference rows > 80 ms; not a uniform 88.8 ms |
-| C1 | joint RMS < 0.02 rad; mean \|dz\| < 2 cm (the old 15 Hz replay differed by 0.076–0.091 rad [R: diagnosis §1]) |
-| D1 vs D2 | mean and final absolute dz reduced by at least 60 % versus the D2 replay of the same source run |
-| E1/E2 | joint RMS against the source trajectory < 0.01 rad; max \|dz\| < 2 cm (M2b absolute-target: 0.0023 rad RMS [R: diagnosis §3]) |
-| B1 vs A1 | report `min`/`final` flange z from FK for both; the decisive number is whether A1 still reaches at the fixed cadence |
+| A1 cadence | `hold_prev_ms` median 66.7 ± 2 ms; inference rows > 80 ms; normal rows 62–70 ms; no uniform 88.8 ms; exclude step 0 |
+| A1 start | tick-0 joints within 0.01 rad of the DROID reset pose; block at the marked position |
+| D0 | mean and final \|dz\| < 1 cm; if not, stop and fix the pacing reconstruction or replay tool before D1 |
+| C1 | joint RMS 0.04–0.08 rad (M2b matched-rate floor 0.0425); mean \|dz\| 1–3 cm. A value below 0.02 is surprising and should be checked for a replay bug |
+| D1 | pre-register 6–35 % (mean ~22 %) reduction vs D2; > 60 % overturns the rate model; < 10 % means the rate is not the cause or pacing failed; the achieved `hold_prev_ms` clusters must be 27.7 / 88.9 / 148.7 ms for the result to count |
+| E1/E2 | tracking RMS against the commanded target 0.002–0.005 rad; max \|dz\| vs source 1–2 cm; a tracking RMS > 0.01 rad implicates the state/feedback path |
+| A1 vs B1 | report min/final flange and fingertip z, fingertip-to-block-top clearance, and the per-run video call; FK spread is ≤ 2.7 cm, so FK alone cannot support a hover claim |
 
-Joint RMS here is the M2b comparator: over paired steps and the seven joints,
-RMS of `q_replay - q_source`. Flange positions come from
-`investigation/explainer/tools/panda_fk.py` (§7).
+**Comparators.** Joint RMS is the M2b comparator: over paired steps and the
+seven joints, RMS of `q_replay - q_source`. Tracking RMS is the E1/E2 metric:
+RMS of `q_realized − commanded target`, where the realized joint for command
+`k` is the observation on row `k+1` and the target is row `k`'s
+`joint_target_*` (the CSV backfills the measured target from the next
+observation). Flange and fingertip positions come from
+`investigation/explainer/tools/panda_fk.py` and the fingertip helper in
+`investigation/analysis/analyze_next_session.py` (§7.4).
 
 ## 2. Topology and the one-arm-owner order
 
@@ -108,7 +141,9 @@ One arm owner at a time. The two allowed states on `bb8` are:
 
 - **Phase A (official):** `droid-nuc` owns the arm and gripper; the camera
   bridge owns the ZEDs; the client container on `chopper` drives the NUC.
-- **Phase B (neodroid):** `artoo` owns the arm, gripper, and both ZEDs.
+- **Phase B (neodroid):** `artoo` owns the arm, gripper, and both ZEDs, in
+  **client-paced mode** (`[server] cadence = "client"`): the station applies on
+  arrival and returns immediately, so the runner and the replay own the period.
 
 The camera bridge and `artoo` both open the ZEDs, and `droid-nuc` and `artoo`
 both open the arm. Never run one from each state. The DROID parameters call
@@ -123,10 +158,11 @@ healthy):
 2. start the camera bridge on `bb8`;
 3. start openpi on `chopper`;
 4. start the `droid-client` container on `chopper`;
-5. preflight official; A1 (4 runs);
+5. preflight official; A1 (4 runs); D0 (2 runs);
 6. remove the client container, stop the camera bridge, remove `droid-nuc`;
 7. verify `bb8` owns no arm and no ZED (commands in §5.1);
-8. start `artoo` on `bb8`; preflight neodroid;
+8. start `artoo` on `bb8` with `cadence = "client"`; preflight neodroid; run
+   the station gate (§5.2);
 9. B1, C1, D1, E1, E2;
 10. stop `artoo`, stop openpi, verify the bench is free (§8).
 
@@ -142,27 +178,35 @@ commit on each machine is known and the same code produced every run.
 
 | machine | repo | must contain |
 |---|---|---|
-| laptop | `~/Projects/control-workspace/m3_policy` (main worktree) | the merged `main` |
-| laptop | `~/Projects/control-workspace/neodroid` (main worktree) | the merged `main` |
-| `chopper` | `/home/andy/m3_policy` | the same merged `main`; `.venv` with `threepio` |
+| laptop | `~/Projects/control-workspace/m3_policy` (main worktree) | `main` with T1 (798002a) and, after the lead merges it, T2 |
+| laptop | `~/Projects/control-workspace/neodroid` (main worktree) | `main` with T3 (e3eab60) and, after the lead merges it, T6 |
+| `chopper` | `/home/andy/m3_policy` | the same merged `main`; `.venv` with the rebuilt `threepio` (§3.6) |
 | `bb8` | `/home/andy/neodroid` | the same merged `main`; `.venv` with `artoo`, franky, `pyrobotiqgripper` |
 
 `bb8` does not run m3_policy. The only m3_policy file it needs is
-`bb8/camera_bridge.py`, copied to `/tmp` in step 2.
+`bb8/camera_bridge.py`, copied to `/tmp` in step 2. `bb8` must also have the
+merged `main` with T3 and, after the lead merges it, T6.
 
 ### 3.2 Preferred: push from the laptop, pull on each machine
 
-On the laptop, confirm the merge is on `origin/main` (the lead does the merge):
+On the laptop, confirm the merges are on `origin/main` (the lead does the
+merges and sends the verified flag output):
 
 ```bash
 git -C /Users/andywang/Projects/control-workspace/m3_policy fetch origin
-git -C /Users/andywang/Projects/control-workspace/m3_policy log --oneline -1 origin/main
+git -C /Users/andywang/Projects/control-workspace/m3_policy log --oneline -3 origin/main
 git -C /Users/andywang/Projects/control-workspace/m3_policy rev-parse --short origin/main
 git -C /Users/andywang/Projects/control-workspace/neodroid fetch origin
+git -C /Users/andywang/Projects/control-workspace/neodroid log --oneline -3 origin/main
 git -C /Users/andywang/Projects/control-workspace/neodroid rev-parse --short origin/main
 ```
 
-If the laptop has the merge but `origin/main` does not, push it (do not force):
+The m3_policy `origin/main` must contain 798002a and T2; the neodroid
+`origin/main` must contain e3eab60 and T6. If a merge is missing, stop and
+report it; do not improvise the code on the bench.
+
+If the laptop has the merges but `origin/main` does not, push them (do not
+force):
 
 ```bash
 git -C /Users/andywang/Projects/control-workspace/m3_policy push origin main
@@ -182,10 +226,10 @@ report it. Do not stash, reset, or overwrite the bench checkout.
 
 ### 3.3 Known limitation: local commits may not be pushed
 
-The loop, replay, and station commits were built on the laptop. If `git push`
-fails (no credential, no network, or the branch is only local), the pull above
-cannot work either. The fallback is a file copy, which **loses the commit
-identity**:
+T1 and T3 are merged and should be on `origin/main`; T2 and T6 may exist only
+on the laptop when the session starts. If `git push` fails (no credential, no
+network, or the branch is only local), the pull above cannot work for T2/T6.
+The fallback is a file copy, which **loses the commit identity**:
 
 ```bash
 # laptop -> chopper (m3_policy). No --delete: the bench checkout keeps its
@@ -237,12 +281,15 @@ ssh bb8 'git -C /home/andy/neodroid rev-parse --short HEAD; git -C /home/andy/ne
 
 With a push/pull sync the m3_policy hashes must match, and the neodroid pair
 must match. With rsync they will not match; write both hashes in the session
-log and mark the run provenance "rsync from laptop".
+log and mark the run provenance "rsync from laptop". The m3_policy hash must
+be 798002a or later (T1); the chopper checkout must also contain T2. The
+neodroid hash must be e3eab60 or later (T3) and contain T6.
 
 ### 3.5 Gate before any motion (go/no-go) [R]
 
-Run these on `chopper`. If the loop flag or the CSV column is missing, the
-merge is not on this checkout: **stop**.
+Run these on `chopper`. T1 is merged, so the CSV check should pass; the replay
+flags are T2 and are the part to verify. If a check fails, the merge is not on
+this checkout: **stop**.
 
 ```bash
 ssh chopper
@@ -263,14 +310,15 @@ Check the station change on `bb8`:
 ssh bb8 'grep -r "observation/joint_target" ~/neodroid/packages/neodroid-artoo/src ~/neodroid/packages/neodroid-threepio/src'
 ```
 
-Expected: at least one match in `artoo`. If it is missing, the station branch
-is not on `bb8`: `artoo` will report `joint_target` as `reconstructed`, and
-E1/E2 lose the ground-truth target. Record that as a deviation; do not edit
-the bench checkout.
+Expected: at least one match in `artoo`. If it is missing, T3 is not on
+`bb8`: `artoo` will report `joint_target` as `reconstructed`, and E1/E2 lose
+the ground-truth target. Record that as a deviation; do not edit the bench
+checkout.
 
 The client container mounts the same `/home/andy/m3_policy`, so once the host
 has the code, the container has it. Verify it again inside the container in
-§4.2.
+§4.2. The T6 client-paced mode is gated separately in §5.2, because it needs
+`artoo` running.
 
 ### 3.6 Rebuild `threepio` after the station change
 
@@ -312,8 +360,9 @@ cat > runs/next-session/log.md <<'EOF'
 - bb8 neodroid HEAD:
 - sync method (push/pull or rsync):
 - scope gate (--help, CSV header, station key): pass / fail
-- pre-registered reach threshold:
-- pre-registered hover threshold:
+- station gate (spec cadence = client, joint_target declared, §5.2): pass / fail
+- pre-registered reach/hover call (video + fingertip-to-block-top clearance):
+- block top z and xy (one per run):
 - scene (block, bowl, camera positions):
 - prompt: put the block in the bowl
 EOF
@@ -409,7 +458,7 @@ Terminal 4, on `chopper` — the DROID client container:
 
 ```bash
 docker rm -f droid-client 2>/dev/null || true
-mkdir -p /home/andy/m3_policy/runs/a1
+mkdir -p /home/andy/m3_policy/runs/a1 /home/andy/m3_policy/runs/d0
 
 docker run -d --name droid-client --runtime=runc --network=host \
   -e DROID_CAMERA_BRIDGE_URL=http://10.42.0.1:8765/frame \
@@ -460,11 +509,29 @@ python -c 'from m3_policy.manifest import CSV_HEADER as H; assert {"t_apply_s", 
 
 ### 4.3 A1: fixed-loop official rollouts, 4 × 600 steps [R]
 
-**What it tests:** the official reference at openpi's cadence — a normal 66.7 ms
-command hold, an overrun when the chunk is spent, and the policy closed loop on
-the DROID station.
+**What it tests:** the official reference at openpi's cadence — a normal
+66.7 ms command hold, an overrun when the chunk is spent, and the policy closed
+loop on the DROID station. The expected per-chunk hold pattern is about
+22 / 66.7 × 6 / 127.7 ms and a chunk of about 550 ms versus A0's 710.9 ms
+[R: analysis §5].
 
-Inside the container, from `/m3_policy`:
+Inside the container, from `/m3_policy`. First warm the policy server with one
+throwaway 1-step rollout; discard its run directory. The old reference's
+step 0 took 12.0 s of inference on a cold server, and that would poison the
+first interval [R: analysis §6.2].
+
+```bash
+cd /m3_policy
+python -m m3_policy.official \
+  --prompt "put the block in the bowl" \
+  --policy-host 127.0.0.1 --policy-port 8000 \
+  --bridge-url http://10.42.0.1:8765 \
+  --max-steps 1 \
+  --open-loop-horizon 8 \
+  --out /m3_policy/runs/warmup
+```
+
+Then the four A1 runs:
 
 ```bash
 cd /m3_policy
@@ -494,25 +561,33 @@ wrote /m3_policy/runs/a1/official-.../steps.csv
 ```
 
 Runs land on the `chopper` host at `/home/andy/m3_policy/runs/a1/official-*/`.
-Check that each `result.json` has `"error": null` and 600 steps:
+Check that each `result.json` has `"error": null` and 600 steps, and that the
+first row's `policy_infer_ms` is below 2000 ms (the warm-up worked):
 
 ```bash
 ls /home/andy/m3_policy/runs/a1/
 cat /home/andy/m3_policy/runs/a1/official-*/result.json
-head -3 /home/andy/m3_policy/runs/a1/official-*/steps.csv
+head -2 /home/andy/m3_policy/runs/a1/official-*/steps.csv
 ```
+
+**A1 start check:** row 0's joints must be within 0.01 rad of the DROID reset
+pose `[0, −π/5, 0, −4π/5, 0, 3π/5, 0]`, and the block must be at the marked
+position. The DROID reset does not always settle before the first observation
+(within-stack `q0` spread 0.0236 rad in the old official runs [R: analysis
+§6.3]); if `q0` is off by more than 0.01 rad, rerun that rollout.
 
 ### 4.4 A1 go/no-go: cadence, and the histogram [R]
 
 Run on the `chopper` host (stdlib only). It reads only the A1 directory, so
-the old A0 runs cannot contaminate the statistic:
+the old A0 runs cannot contaminate the statistic. It drops step 0 and the
+interval that spans the warm-up:
 
 ```bash
 python3 - <<'PY'
 import csv, glob, statistics
 
 for path in sorted(glob.glob('/home/andy/m3_policy/runs/a1/official-*/steps.csv')):
-    rows = list(csv.DictReader(open(path, newline='')))
+    rows = [r for r in csv.DictReader(open(path, newline='')) if int(r['step']) >= 2]
     holds = [float(r['hold_prev_ms']) for r in rows if float(r['hold_prev_ms']) >= 0]
     infer = [float(r['hold_prev_ms']) for r in rows if int(r['inferred'])]
     normal = [float(r['hold_prev_ms']) for r in rows
@@ -525,10 +600,11 @@ for path in sorted(glob.glob('/home/andy/m3_policy/runs/a1/official-*/steps.csv'
     ordered = sorted(holds)
     normal_med = statistics.median(normal) if normal else float('nan')
     infer_med = statistics.median(infer) if infer else float('nan')
+    normal_p90 = sorted(normal)[int(0.9 * (len(normal) - 1) + 0.5)] if normal else float('nan')
     print(f'{path.split("/")[-2]}: n={len(rows)}')
     print(f'  hold median {statistics.median(holds):.1f} ms  '
           f'IQR {ordered[len(ordered) // 4]:.1f}-{ordered[3 * len(ordered) // 4]:.1f}')
-    print(f'  normal median {normal_med:.1f} ms')
+    print(f'  normal median {normal_med:.1f} ms  p90 {normal_p90:.1f} ms')
     print(f'  inference rows > 80 ms: {sum(h > 80 for h in infer)}/{len(infer)} '
           f'(median {infer_med:.1f} ms)')
     print(f'  holds in the uniform 87-90 ms band: {band}/{len(holds)}')
@@ -536,13 +612,15 @@ for path in sorted(glob.glob('/home/andy/m3_policy/runs/a1/official-*/steps.csv'
 PY
 ```
 
-**Go:** every run has a `hold_prev_ms` median of 66.7 ± 2 ms, inference rows
-above 80 ms (the openpi pattern is about 126.7 ms on the hold that ends at an
-`inferred=1` row [R: design §2]), and few holds in the 87–90 ms band.
-A normal iteration is 66.7 ms; the 126.7 ms hold is the cycle that ran
-inference; the following hold is short (~27 ms) because the overrun shifted
+**Go:** every run has a `hold_prev_ms` median of 66.7 ± 2 ms, normal rows
+62–70 ms with p90 < 72 ms, inference rows above 80 ms (about 127.7 ms on the
+hold that ends at an `inferred=1` row [R: analysis §5]), and few holds in the
+87–90 ms band. A normal iteration is 66.7 ms; the long hold contains the
+inference; the following hold is short (~22 ms) because the overrun shifted
 the phase. That short hold is the loop working, not the station truncating an
-action.
+action. A p90 above 72 ms on normal rows points at the camera bridge
+(observation costs ≈21.5 ms; one of the four old A0 runs was already a bridge
+casualty) [R: analysis §6.1].
 
 **No-go:** a uniform 88.8 ms median means the old loop is still running (the
 adapter slept and observed after the paced period). Stop; check the §3.5
@@ -550,16 +628,57 @@ adapter slept and observed after the paced period). Stop; check the §3.5
 rerun A1. Do not run B1 against an invalid A1; the comparison needs both
 references at the same loop.
 
-### 4.5 A1 fallback
+### 4.5 D0: replay old A0 on the official stack, source pace [R]
+
+**What it tests:** the replay tool and the source-hold reconstruction on the
+stack that made the recording. The same plant should reproduce its own
+trajectory, so D0 isolates the tool and the `--pace source` reconstruction
+from the neodroid plant difference. A nonzero D0 invalidates D1.
+
+Run inside the same `docker exec` shell, while the official stack is still up.
+Use the two A0 runs that are already 400 steps (`235048Z`, `235246Z`) and cap
+the replay at 400 steps; this avoids the 905 ms bridge stall in `234958Z`:
+
+```bash
+cd /m3_policy
+for src in /m3_policy/runs/official-20261208T235048Z/steps.csv \
+           /m3_policy/runs/official-20261208T235246Z/steps.csv; do
+  python -m m3_policy.replay \
+    --stack official \
+    --steps "$src" \
+    --out /m3_policy/runs/d0 \
+    --bridge-url http://10.42.0.1:8765 \
+    --pace source \
+    --max-steps 400
+done
+```
+
+**Expected:** two `runs/d0/replay-official-*/` directories. `replay.json` says
+`"pace": "source"` and records source-hold min/median/max about
+27 / 88.9 / 148.7 ms [R: design §0.3]. The replay should reproduce the source
+trajectory: mean and final \|dz\| < 1 cm, and a joint RMS far below the
+0.076–0.091 rad of a cross-stack replay (the same plant and the same law)
+[R: diagnosis §1].
+
+**Go/no-go:** mean and final \|dz\| < 1 cm. A larger D0 means the pacing
+reconstruction or the replay tool is wrong; stop and fix before D1, and do not
+report D1 from that run.
+
+**Fallback:** if the official replay stops early, record `replay.json.error`
+and the station warnings; a replay on the recording's own plant should not
+fail. If `--pace` is missing, the §3.5 gate failed in disguise: stop.
+
+### 4.6 A1 and D0 fallback
 
 - If a run stops with a policy or NUC error, record `result.json`, fix the
-  service, and rerun that run. Four completed 600-step runs are required.
+  service, and rerun that run. Four completed 600-step A1 runs are required.
 - If the cadence check fails, stop the session at Phase A and report the
-  histogram and commit hashes. Phase A alone still answers "the old reference
-  was an adapter artifact" only if the fix is present; a failing gate means it
-  is not.
+  histogram and commit hashes. Phase A alone answers "the old reference was an
+  adapter artifact" only if the fix is present; a failing gate means it is not.
 - Do not adjust the scene, prompt, horizon, or stack flags to get a "better"
   run.
+- If D0 is nonzero, keep the runs, record the numbers, and stop before Phase B
+  until the replay tool is fixed; D1/E1/E2 share the same reconstruction.
 
 ## 5. Phase B: neodroid stack, B1, and the replays
 
@@ -587,7 +706,24 @@ ssh bb8 'docker ps -a --filter name=droid-nuc --format "{{.Names}}"; pgrep -af "
 Expected: no container name, no process, no listening port. If port 4242 or
 8765 is still open, do not start `artoo`.
 
-### 5.2 Start `artoo` and preflight
+### 5.2 Start `artoo` in client-paced mode and preflight [R]
+
+`artoo.toml` must carry the opt-in client-paced setting. The default is
+`cadence = "clock"` (the old fixed grid), which is **not** what this session
+uses:
+
+```toml
+[server]
+host = "0.0.0.0"
+port = 9090
+rate_hz = 15.0
+cadence = "client"        # opt-in: the client owns the period; default "clock"
+action_timeout_s = 10.0
+```
+
+Set it before starting the station. In client mode the station applies the
+action on arrival and returns the observation immediately; it does not sleep
+to a grid and does not count `late_action`.
 
 Terminal on `bb8`:
 
@@ -625,6 +761,30 @@ PREFLIGHT OK
 
 The preflight does not reset or move the arm.
 
+**Station gate before B1 (go/no-go).** This checks T6 and T3 together: the
+station must report the client cadence and declare the ground-truth target.
+Run it on `chopper`; it is a read-only handshake and does not move the arm:
+
+```bash
+cd /home/andy/m3_policy
+.venv/bin/python - <<'PY'
+from threepio import Robot
+
+with Robot(host="10.42.0.1", port=9090) as robot:
+    robot.wait_ready(timeout_s=30)
+    spec = robot.spec()
+    names = sorted(robot.manifest.observations)
+assert spec.get("cadence") == "client", spec
+assert "observation/joint_target" in names, names
+print("station gate ok: cadence=client, joint_target declared")
+PY
+```
+
+Expected: `station gate ok: cadence=client, joint_target declared`. If
+`cadence` is missing or is `"clock"`, T6 is not merged or `artoo.toml` is
+wrong: **stop before B1**. Do not run Phase B in clock mode: the station then
+clamps the 27.7 ms source holds, and D1/E1/E2 are not source-paced replays.
+
 ### 5.3 B1: fixed-loop neodroid rollouts, 4 × 600 steps [R]
 
 On `chopper`:
@@ -651,18 +811,20 @@ wrote /home/andy/m3_policy/runs/b1/neodroid-.../run.json
 wrote /home/andy/m3_policy/runs/b1/neodroid-.../steps.csv
 ```
 
-**What it tests:** the closed-loop A/B at the same loop as A1. The station
-keeps its fixed 15 Hz grid, so a normal hold is ~66 ms (measured old neodroid
-policy runs: median 65.8–66.5 ms [V: §7.3]) with a ±10–15 ms phase slip; the
-station does not truncate the action to a few milliseconds. `late_action`
-warnings on inference steps are expected (old runs: 50 late of 400 steps,
-one inference per 8 steps; on 600 steps expect about 75).
+**What it tests:** the closed-loop A/B at the same loop as A1, with the
+station in client-paced mode and the runner owning the period. Expected
+cadence is 66.7 ms normal and an ~85 ms inference cycle, i.e. the runner
+pattern, not the old clock-mode 85 → 52 pair [R: design §2]. `late_action` is
+not counted in client mode; if it appears, the station was not in client mode.
+`step_ms` is the station round trip (RTT, ~ms), not the old ~66 ms grid block.
 
-**Go/no-go:** each run completes 600 steps; `hold_prev_ms` median is ~66 ms,
-not 88.8; `run.json.robot.joint_target` is `measured` (if it says
-`reconstructed`, restart `artoo` as in §5.2). Then compare B1 and A1 reach
-numbers in §7.4. The decisive outcome is whether A1 still reaches; do not call
-B1 a hover without the flange numbers.
+**Go/no-go:** each run completes 600 steps; `hold_prev_ms` median 66.7 ± 2 ms,
+not a uniform 88.8; `run.json.robot.joint_target` is `measured` (if it says
+`reconstructed`, restart `artoo` as in §5.2 and rebuild the wheel in §3.6).
+Joint RMS versus A1 should be 0.02–0.06 rad, and the flange/fingertip reach
+numbers should be reported with the clearance (§7.4). The decisive outcome is
+whether A1 still reaches; do not call B1 a hover without the video and the
+fingertip-to-block clearance.
 
 **Fallback:** `SessionBusy`, `ActionTimeout`, or a hardware fault is a station
 problem, not a result. Fix per §6 and rerun the affected run. If `artoo`
@@ -678,11 +840,16 @@ that A1 run, and for D1/E1 use the same scene as the old D2 replays. If the
 scene cannot be reconstructed, record what you used; a changed obstacle in the
 arm path invalidates the D1-vs-D2 comparison and the E1/E2 absolute check.
 
+In client mode the station applies on arrival and returns immediately, so the
+replay's own pace sleeps own the period; `late_action` is not counted. If a
+`late_action` warning appears in a replay, the station is in clock mode: stop
+and redo the §5.2 gate.
+
 ### 5.5 C1: replay A1 at the source pace [R]
 
 **What it tests:** the like-for-like replay. A1's command intervals are not
 uniform 66.7 ms: they are 66.7 ms on normal holds, about 126.7 ms on the hold
-that ends at an `inferred=1` row, and about 27 ms on the hold after it.
+that ends at an `inferred=1` row, and about 22–27 ms on the hold after it.
 `--pace source` reconstructs those exact intervals from `t_wall_s +
 policy_infer_ms`, so C1 replays at the rate the reference was actually
 executed. `--pace fixed` would erase the inference pattern; it is the optional
@@ -718,29 +885,34 @@ cd /home/andy/m3_policy
 **Expected:** four `runs/c1/replay-neodroid-*/` directories, each with
 `replay_steps.csv` and `replay.json`. `replay.json` must say `"pace":
 "source"`, `"track_target": false`, and source-hold min/median/max of about
-27 / 66.7 / 126.7 ms. If it says `pace: "fixed"`, the source had no timing
+27 / 66.7 / 126.7 ms [R: reconstruction from `t_wall_s +
+policy_infer_ms`]. If it says `pace: "fixed"`, the source had no timing
 columns and `--pace source` fell back with a warning: that replay is not C1;
 stop and report it.
 
-**Go/no-go:** joint RMS < 0.02 rad and mean |dz| < 2 cm against the A1 source
-(§7.5). Old relative replay at the mismatched clock differed by
-0.076–0.091 rad [R: diagnosis §1]; a C1 near that value means the replay is
-not like-for-like.
+**Go/no-go:** joint RMS 0.04–0.08 rad and mean |dz| 1–3 cm against the A1
+source (§7.5). These are the expected numbers, not a target to beat: the M2b
+matched-rate velocity replay already diverged 0.0425 rad RMS = 27.8 % of
+motion, so a C1 joint RMS below ~0.04 is surprising and should be checked for
+a replay bug [R: analysis §5]. A C1 near the old 15 Hz value (0.076–0.091 rad
+[R: diagnosis §1]) means the pacing did not happen.
 
 **Fallback:** if `--pace` is not recognised, the §3.5 gate failed in disguise:
 stop; do not use the old fixed replay as C1. If the flag exists but
 `replay.json` reports the fixed fallback, check the A1 `steps.csv` has
-`policy_infer_ms`. If a replay stops early, read `replay.json.error` and the
-station warnings, fix per §6, rerun that source.
+`policy_infer_ms`. Check that the replay's `hold_prev_ms` clusters match
+27/66.7/126.7 ms; if they do not, the source pace was not achieved. If a
+replay stops early, read `replay.json.error` and the station warnings, fix per
+§6, rerun that source.
 
 ### 5.6 D1: replay the old 11.2 Hz A0 runs at the source pace [R]
 
-**What it tests:** the rate confound. The old official runs executed with
+**What it tests:** the rate contribution. The old official runs executed with
 88.8 ms cycle starts (11.2 Hz); they are the A0 files. Replayed at
-`--pace source`, the reference's own command intervals are reproduced: about
-88.8 ms normal, about 148.8 ms on the hold that ends at an inference row, and
-about 28.8 ms after it [R: design §2]. The old 15 Hz replays (D2, already on disk) are the
-control.
+`--pace source`, the reference's own command intervals are reproduced: the
+source holds cluster at **27.7 / 88.9 / 148.7 ms** (one short, six normal, one
+long per 8-command chunk; chunk 710.9 ms = 1.333 × 8 × 66.67 ms) [R: design
+§0.3]. The old 15 Hz replays (D2, already on disk) are the control.
 
 ```bash
 cd /home/andy/m3_policy
@@ -755,24 +927,31 @@ done
 ```
 
 **Expected:** four replay directories. `replay.json` says `"pace": "source"`
-with source-hold median about 88.8 ms, min about 25 ms, and max about 152 ms
-[V: recomputed from the four A0 files; §7.3].
-One A0 run (`official-20261208T234958Z`) contains two operator/bench gaps of
-about 740 ms and 905 ms; the replay reproduces them, so its `source-hold max`
-is ~905 ms. Record it. Expect `late_action` warnings on most steps: a 15 Hz
-station asked to hold for 88.8 ms is late by design. That is the point of D1,
-not a failure.
+with source-hold min/median/max about **27 / 88.9 / 148.7 ms** (the replay
+clips source holds to [1, 500] ms, so `234958Z`'s 905 ms bridge stall becomes a
+500 ms hold; report that pair separately, never averaged into D1).
+`late_action` is not expected in client mode; if it appears, the station was
+not client-paced.
 
-**Go/no-go:** compare with D2 per source run: mean and final |dz| must drop by
-at least 60 % (§7.5). D2 baseline from the diagnosis [R: diagnosis §1]:
-mean dz 7.47 / 5.70 / 5.80 / 7.95 cm and final dz 9.94 / 4.80 / 3.26 / 8.16 cm
-for `234709Z` / `234958Z` / `235048Z` / `235246Z`.
+**Go/no-go:** compare with D2 per source run. The prediction is a **6–35 %
+(mean ~22 %) reduction** in mean and final |dz|, with a **4–7 cm residual** and
+joint RMS 0.06–0.08 rad [R: analysis §3, §5]. This is the pre-registered range:
+- > 60 % reduction would overturn the rate model (the rate dominated; re-run
+  the model);
+- < 10 % means the rate is not the cause, or pacing was not achieved;
+- the achieved `hold_prev_ms` clusters must be 27.7 / 88.9 / 148.7 ms for the
+  result to count as a source-paced replay. If the station clamps the 27.7 ms
+  hold (clock mode), D1 is not source-paced: stop and redo the §5.2 gate.
 
-**Fallback:** if the reduction is under 60 %, the rate mismatch is not the
-whole story; keep the data, run E1/E2 to separate the plant response, and
-report "rate not sufficient". Do not add a z-offset, retune gains, or scale
-the action. If the 905 ms gap makes the `234958Z` pair uninterpretable, record
-it and report the other three.
+D2 baseline from the diagnosis [R: diagnosis §1]: mean dz 7.47 / 5.70 / 5.80 /
+7.95 cm and final dz 9.94 / 4.80 / 3.26 / 8.16 cm for `234709Z` / `234958Z` /
+`235048Z` / `235246Z`.
+
+**Fallback:** a reduction outside 10–60 % is a result about the model, not a
+reason to retune: keep the data, run E1/E2 to separate the plant response, and
+report the range and the hold clusters. Do not add a z-offset, retune gains,
+or scale the action. If the 500 ms-clipped `234958Z` pair is uninterpretable,
+record it and report the other three.
 
 ### 5.7 E1: absolute-target replay of the old A0 runs [R]
 
@@ -780,7 +959,8 @@ it and report the other three.
 `--track-target` builds `q_d_ref = q_ref + 0.2 * v_ref / max(1, max|v_ref|)`
 from each source row and sends `clip((q_d_ref - q_observed) / 0.2, -1, 1)`, so
 the station targets the recorded target directly; M2b measured 0.0023 rad RMS
-on this recipe [R: diagnosis §3].
+on this recipe [R: diagnosis §3]. E1/E2 are the only experiments that can
+reach mrad.
 
 ```bash
 cd /home/andy/m3_policy
@@ -800,9 +980,11 @@ same source-hold statistics as D1, and the replay actions are not the source
 actions (the target law changes the sent velocity), so do not pair E1 to its
 source by action stream; `replay.json.source` is authoritative.
 
-**Go/no-go:** joint RMS against the source trajectory < 0.01 rad and max |dz|
-< 2 cm (§7.5). A cm-scale drift means the state/feedback path is genuinely
-different; go to the 1 kHz franky recording in the decision tree.
+**Go/no-go:** tracking RMS against the commanded target 0.002–0.005 rad and
+max |dz| versus the source 1–2 cm (§7.5) [R: analysis §5]. A tracking RMS
+above 0.01 rad implicates the state/feedback path; mrad tracking with a
+cm-scale source offset points at the target reconstruction or the sampling
+phase, not the controller.
 
 **Fallback:** if `--track-target` is missing, §3.5 failed: stop, do not fake
 the recipe with a fixed-pace replay. If the replay saturates (clipped target
@@ -832,7 +1014,7 @@ done
 **Expected:** `replay.json` says `"pace": "source"`, `"track_target": true`,
 source-hold min/median/max about 27 / 66.7 / 126.7 ms.
 
-**Go/no-go:** same as E1: joint RMS < 0.01 rad, max |dz| < 2 cm.
+**Go/no-go:** same as E1: tracking RMS 0.002–0.005 rad, max |dz| 1–2 cm.
 
 **Fallback:** same as E1.
 
@@ -843,14 +1025,17 @@ source-hold min/median/max about 27 / 66.7 / 126.7 ms.
 | `openpi: ... metadata failed` | preflight | server not up, still loading the checkpoint, or wrong port | wait for the listening line; `ss -ltnp \| grep 8000` on `chopper`; restart terminal 3 |
 | `droid-nuc: ... unreachable` | preflight | container not running, arm not in FCI, wrong `parameters.py` | `docker logs --tail 60 droid-nuc`; `ss -ltnp \| grep 4242`; check Desk FCI mode |
 | `camera-bridge: ... failed` or `/frame` 503 | preflight | bridge not running, wrong ZED serial, or another process owns the ZEDs | `pkill -f artoo` on `bb8`; rerun the bridge; `ZED_Explorer --all`; check `/tmp/camera-bridge-next-session.log` |
+| normal `hold_prev_ms` p90 > 72 ms, or a run much slower than ~45 s | A1 | slow camera bridge (observation is inside the period; one old A0 run was a bridge casualty) | check `curl /health`; restart the bridge; record the run as a bridge outlier |
 | `ImportError: pyzed` or `libcuda.so.1` in the official client | client container | the bridge wrapper mount is missing or the image wrapper is used | verify the two `-v` mounts in §4.1; the client uses `--runtime=runc` |
 | `ModuleNotFoundError: threepio` | `chopper` | wheel dropped by a `uv run`/sync, or a pull without §3.6 | reinstall per §3.6; run with `.venv/bin/python` |
 | `SessionBusy` | neodroid | another client owns the `artoo` session | close the stale client; if none, restart `artoo` (safe stop, then start) |
 | `ActionTimeout` | neodroid | an inference round trip exceeded `action_timeout_s` | keep `action_timeout_s = 10.0`; check openpi load and the network; retry that run |
-| `late_action` on most steps under `--pace source` | D1/E1 | expected: 88.8 ms source holds against a 15 Hz station grid | record the count; do not stop the replay |
+| station gate: `spec["cadence"]` missing or `"clock"` | Phase B preflight | T6 not merged, or `artoo.toml` is not in client mode | **stop before B1**; merge T6 / fix the `[server] cadence = "client"` key; do not run Phase B in clock mode |
+| `late_action` appears in B1 or a replay | Phase B | station is not in client mode (client mode does not count it) | stop; redo the §5.2 gate and restart `artoo` from the merged code |
 | `hold_prev_ms` median 88.8 ms, uniform | A1 | the old loop is still in the container | check the §3.5/§4.2 gate and the container mount; recreate `droid-client`; rerun A1 |
-| unknown option `--pace` / `--hold-ms` / `--track-target` | `chopper` | the merged replay branch is not on this checkout | **stop**; report; do not run the old 15 Hz replay and call it like-for-like |
-| `joint_target_*` all `nan`, `run.json.robot.joint_target = reconstructed` | B1/E1/E2 | `artoo` was not restarted after the station branch | restart `artoo` per §5.2; rerun the affected runs |
+| unknown option `--pace` / `--hold-ms` / `--track-target` | `chopper` | T2 is not on this checkout | **stop**; report; do not run the old 15 Hz replay and call it like-for-like |
+| `joint_target_*` all `nan`, `run.json.robot.joint_target = reconstructed` | B1/E1/E2 | T3 not on `bb8`, or the wheel was not rebuilt | merge T3; rebuild the wheels per §3.6; restart `artoo` per §5.2 |
+| D0 mean or final \|dz\| ≥ 1 cm | D0 | the source-hold reconstruction or the replay tool is wrong | stop; fix before D1; do not report D1 from that state |
 | `replay stopped early: ...` | replays | station/policy fault, or a bad source row | read `replay.json.error` and `replay_steps.csv`; fix per §6; rerun that source |
 | `git pull --ff-only` fails | Phase 0 | the bench checkout has local commits or changes | stop; report the hashes; do not reset the bench checkout |
 
@@ -863,7 +1048,7 @@ On the laptop:
 ```bash
 mkdir -p /Users/andywang/Projects/control-workspace/investigation/next-session-data/runs \
          /Users/andywang/Projects/control-workspace/investigation/next-session-data/session
-for d in a1 b1 c1 d1 e1 e2; do
+for d in a1 d0 b1 c1 d1 e1 e2; do
   rsync -a "chopper:/home/andy/m3_policy/runs/$d/" \
     "/Users/andywang/Projects/control-workspace/investigation/next-session-data/runs/$d/"
 done
@@ -879,7 +1064,7 @@ The official runs are written by the container as root. If the copy reports
 permission errors, fix ownership on `chopper` first and retry:
 
 ```bash
-ssh chopper 'sudo chown -R andy:andy /home/andy/m3_policy/runs/a1 /home/andy/m3_policy/runs/c1'
+ssh chopper 'sudo chown -R andy:andy /home/andy/m3_policy/runs/a1 /home/andy/m3_policy/runs/d0 /home/andy/m3_policy/runs/c1'
 ```
 
 ### 7.2 What else to bring back, besides the run directories
@@ -896,20 +1081,24 @@ ssh chopper 'sudo chown -R andy:andy /home/andy/m3_policy/runs/a1 /home/andy/m3_
       investigation/next-session-data/session/
   ```
 
-- the scene notes: block start pose per run, bowl position, ZED mount
-  positions, and any scene change between runs;
-- the run outcome table (fill it in as the session runs):
+- the scene notes: block start pose per run, block-top z and xy (measured once
+  per run), bowl position, ZED mount positions, and any scene change between
+  runs;
+- the run outcome table (fill it in as the session runs). The reach/hover call
+  needs the video and the fingertip-to-block-top clearance, not just the FK z:
 
-| run | start block pose | reached? (yes/no) | final flange z (cm) | notes |
-|---|---|---|---|---|
-| A1-1 | | | | |
-| A1-2 | | | | |
-| A1-3 | | | | |
-| A1-4 | | | | |
-| B1-1 | | | | |
-| B1-2 | | | | |
-| B1-3 | | | | |
-| B1-4 | | | | |
+| run | start block pose | block top z (cm) | reached? (video) | flange min z (cm) | fingertip min z (cm) | clearance (cm) | notes |
+|---|---|---|---|---|---|---|---|
+| A1-1 | | | | | | | |
+| A1-2 | | | | | | | |
+| A1-3 | | | | | | | |
+| A1-4 | | | | | | | |
+| B1-1 | | | | | | | |
+| B1-2 | | | | | | | |
+| B1-3 | | | | | | | |
+| B1-4 | | | | | | | |
+
+D0 and the replays need the offset numbers from §7.5, not this table.
 
 Prompt is constant: `put the block in the bowl`.
 
@@ -937,8 +1126,7 @@ for tag in ('a1', 'b1'):
 PY
 ```
 
-Reference values from the old runs (recomputed in this workspace) [V]. The
-same command reproduces them against `m3_policy/runs/`:
+The command below reproduces the old-run reference values:
 
 ```bash
 python3 - <<'PY'
@@ -962,49 +1150,74 @@ for pattern in ('official-*', 'neodroid-*'):
 PY
 ```
 
-Old official `t_wall_s` interval: 88.5–88.8 ms. Old official source-hold
-(median/min/max, from `t_wall_s + policy_infer_ms`): about 88.8 / 25 / 152 ms
-(the `234958Z` run also shows the 740 ms and 905 ms bench gaps). Old neodroid
-policy interval: 65.8–66.5 ms, with 50 `late_action` rows per 400 steps. These
-are reference numbers, not criteria; the criteria are in §1.
+Reference values from the old runs (the command below recomputes the
+min/median/max in this workspace) [V]. The old official `t_wall_s` interval is
+88.5–88.8 ms and its source holds cluster at **27.7 / 88.9 / 148.7 ms**
+(min/max 25/152; the `234958Z` run also shows the 905.3 ms bridge stall)
+[R: analysis §1, §2]; the old neodroid `t_wall_s` interval is 65.8–66.5 ms with
+the inference row at **85.2 ms** and the next at **52.4 ms**, and 50
+`late_action` rows per 400 steps [R: analysis §1, §2].
+These are reference numbers, not criteria; the criteria are in §1. The
+offline analysis and the model's falsifiers are in
+`investigation/analysis/next-session-analysis.md`; read it before judging a
+result that lands outside these ranges.
 
-### 7.4 Reach: A1 vs B1
+### 7.4 Reach: A1 vs B1 (flange and fingertip z)
 
-On the laptop, with the m3_policy venv (numpy) and the explainer FK:
+On the laptop, with the m3_policy venv (numpy), the explainer FK, and the
+analysis helpers:
 
 ```bash
 cd /Users/andywang/Projects/control-workspace
-PYTHONPATH=investigation/explainer/tools m3_policy/.venv/bin/python - <<'PY'
+PYTHONPATH=investigation/explainer/tools:investigation/analysis \
+  m3_policy/.venv/bin/python - <<'PY'
 import csv, glob
 import numpy as np
-from panda_fk import flange_position
+import analyze_next_session as A
 
 DATA = 'investigation/next-session-data/runs'
 JOINT = [f'joint_{i}' for i in range(7)]
 
-def load(path):
+def load_q(path):
     with open(path, newline='', encoding='utf-8') as stream:
         rows = list(csv.DictReader(stream))
     return np.array([[float(r[c]) for c in JOINT] for r in rows])
 
 for tag in ('a1', 'b1'):
     for path in sorted(glob.glob(f'{DATA}/{tag}/*/steps.csv')):
-        q = load(path)
-        p = np.array([flange_position(row) for row in q])
-        print(f'{tag} {path.split("/")[-2]}: start {p[0, 2] * 100:6.1f} cm  '
-              f'min {p[:, 2].min() * 100:6.1f} cm  final {p[-1, 2] * 100:6.1f} cm  steps {len(q)}')
+        h = A.hover({'q': load_q(path)})
+        print(f'{tag} {path.split("/")[-2]}: '
+              f'flange z min/final/mean '
+              f'{h["flange_min_z"] * 100:.1f}/{h["flange_final_z"] * 100:.1f}/'
+              f'{h["flange_mean_z"] * 100:.1f} cm  '
+              f'tip z min/final/mean '
+              f'{h["tip_min_z"] * 100:.1f}/{h["tip_final_z"] * 100:.1f}/'
+              f'{h["tip_mean_z"] * 100:.1f} cm')
 PY
 ```
 
-This is the number the pre-registered reach/hover threshold is applied to.
-Report both stacks and the difference; a hover claim without these numbers is
-not evidence.
+`A.hover` uses `panda_fk.flange_position` for the hand mount plus the fingertip
+centre at `flange + R_hand · [0, 0, 0.1034] m` (the Panda hand length used in
+`investigation/analysis/next-session-analysis.md` §4). The fingertip estimate
+carries a ±5 mm calibration and hand-geometry error, and the centre is ~1 cm
+above the lowest finger point; do not present it as a measured contact point.
 
-### 7.5 Replay comparisons (C1, D1, E1, E2) and the D1 reduction
+**Clearance and the reach/hover call.** For each A1/B1 run, subtract the
+block-top z logged in §7.2 from the fingertip minimum z:
+`clearance = tip_min_z − block_top_z`. Apply the pre-registered call from §1
+to the video plus this clearance, not to the minimum z alone. Report the FK
+table *and* the clearance; the old traces differ by ≤ 2.7 cm in these metrics
+with overlapping ranges, so FK alone is not a hover measurement [R: analysis
+§4]. The expected ranges and what would falsify the prediction are in
+`investigation/analysis/next-session-analysis.md` §5.
+
+### 7.5 Replay comparisons (D0, C1, D1, E1, E2) and the D1 reduction
 
 On the laptop. `replay.json.source` is authoritative, so E1/E2 (whose sent
 actions differ from the source) pair correctly without action matching.
-D2 is recomputed from the old replays in `m3_policy/runs/`.
+D2 is recomputed from the old replays in `m3_policy/runs/`. The D1 output also
+prints the achieved hold clusters; D1 only counts as a source-paced replay if
+they are 27.7 / 88.9 / 148.7 ms.
 
 ```bash
 cd /Users/andywang/Projects/control-workspace
@@ -1016,11 +1229,14 @@ from panda_fk import flange_position
 DATA = 'investigation/next-session-data'
 OLD = '/Users/andywang/Projects/control-workspace/m3_policy'
 JOINT = [f'joint_{i}' for i in range(7)]
+TARGET = [f'joint_target_{i}' for i in range(7)]
+
+def read(path):
+    with open(path, newline='', encoding='utf-8') as stream:
+        return list(csv.DictReader(stream))
 
 def load(path):
-    with open(path, newline='', encoding='utf-8') as stream:
-        rows = list(csv.DictReader(stream))
-    return np.array([[float(r[c]) for c in JOINT] for r in rows])
+    return np.array([[float(r[c]) for c in JOINT] for r in read(path)])
 
 def resolve(source):
     for root in (DATA, OLD):
@@ -1036,23 +1252,44 @@ def compare(source, replay):
     ps = np.array([flange_position(row) for row in qs[:n]])
     pr = np.array([flange_position(row) for row in qr[:n]])
     dz = (pr - ps)[:, 2] * 100.0
-    return joint_rms, float(np.abs(dz).mean()), float(dz.mean()), float(dz[-1])
+    return (joint_rms, float(np.abs(dz).mean()), float(dz.mean()),
+            float(dz[-1]), float(np.abs(dz).max()))
 
-print('== C1, E1, E2 versus source ==')
-for tag in ('c1', 'e1', 'e2'):
-    for meta_path in sorted(glob.glob(f'{DATA}/runs/{tag}/replay-neodroid-*/replay.json')):
+def tracking_rms(replay):
+    rows = read(replay)
+    q = np.array([[float(r[c]) for c in JOINT] for r in rows])
+    target = np.array([[float(r[c]) for c in TARGET] for r in rows])
+    n = min(len(q) - 1, len(target))
+    return float(np.sqrt(np.mean((q[1:n + 1] - target[:n]) ** 2)))
+
+def hold_clusters(replay):
+    rows = read(replay)
+    holds = [float(r['hold_prev_ms']) for r in rows if float(r['hold_prev_ms']) >= 0]
+    def med(values):
+        return float(np.median(values)) if values else float('nan')
+    short = med([h for h in holds if h < 50.0])
+    normal = med([h for h in holds if 50.0 <= h <= 120.0])
+    long_ = med([h for h in holds if h > 120.0])
+    return short, normal, long_
+
+print('== D0, C1, E1, E2 versus source ==')
+for tag in ('d0', 'c1', 'e1', 'e2'):
+    pattern = 'replay-official-*' if tag == 'd0' else 'replay-neodroid-*'
+    for meta_path in sorted(glob.glob(f'{DATA}/runs/{tag}/{pattern}/replay.json')):
         meta = json.load(open(meta_path, encoding='utf-8'))
         if meta.get('error') is not None:
             print(f'{tag} {meta_path}: skipped, error={meta["error"]}')
             continue
         replay = meta_path.replace('replay.json', 'replay_steps.csv')
         source = resolve(meta['source'])
-        joint_rms, mean_abs, mean, final = compare(source, replay)
+        joint_rms, mean_abs, mean, final, max_abs = compare(source, replay)
+        track = tracking_rms(replay) if tag in ('e1', 'e2') else float('nan')
         print(f'{tag} {os.path.basename(os.path.dirname(replay))} '
               f'(source {os.path.basename(os.path.dirname(source))}): '
               f'pace={meta.get("pace")} target={meta.get("track_target")} '
               f'jointRMS={joint_rms:.4f} rad mean|dz|={mean_abs:.2f} cm '
-              f'mean dz={mean:+.2f} cm final dz={final:+.2f} cm')
+              f'max|dz|={max_abs:.2f} cm final dz={final:+.2f} cm '
+              f'trackRMS={track:.4f} rad')
 
 print('== D1 versus D2 (same source run) ==')
 d2 = {}
@@ -1078,16 +1315,25 @@ for meta_path in sorted(glob.glob(f'{DATA}/runs/d1/replay-neodroid-*/replay.json
     new = compare(source, replay)
     old = d2[name]
     reduction = 1.0 - new[1] / old[1] if old[1] else float('nan')
+    short, normal, long_ = hold_clusters(replay)
     print(f'd1 {name}: pace={meta.get("pace")} '
           f'mean|dz| {new[1]:.2f} -> {old[1]:.2f} cm '
-          f'(reduction {reduction * 100:.0f}%), final dz {new[3]:+.2f} -> {old[3]:+.2f} cm')
+          f'(reduction {reduction * 100:.0f}%), jointRMS {new[0]:.4f} rad, '
+          f'final dz {new[3]:+.2f} -> {old[3]:+.2f} cm, '
+          f'hold clusters {short:.1f}/{normal:.1f}/{long_:.1f} ms')
 PY
 ```
 
-Read it against the criteria in §1. The D2 numbers are the row labeled
-`replay-neodroid-20261209T00*`, all at the old 15 Hz clock. Skip any replay
-whose `replay.json.error` is not `null`; a partial trace makes the comparison
-meaningless.
+Read it against the criteria in §1. D0 should show `mean|dz| < 1 cm` and a
+small joint RMS (same plant); a large D0 means the pacing reconstruction or the
+replay tool is wrong, and D1 must not be interpreted. D1 is expected to reduce
+mean/final |dz| by 6–35 % (mean ~22 %), not by 60 %; its hold clusters must be
+27.7 / 88.9 / 148.7 ms. E1/E2 `trackRMS` is expected at 0.002–0.005 rad.
+The D2 numbers are the rows labeled `replay-neodroid-20261209T00*`, all at the
+old 15 Hz clock. Skip any replay whose `replay.json.error` is not `null`; a
+partial trace makes the comparison meaningless. The expected ranges, the
+model, and its falsifiers are in
+`investigation/analysis/next-session-analysis.md` §5–§6.
 
 ## 8. Teardown and one-arm-owner cleanup
 
@@ -1132,8 +1378,11 @@ session's evidence.
 
 - No z-offset, no gain retune, no action scaling, no "make the arm faster".
   The design forbids all three (design §6).
-- No protocol break: `observation/joint_target` is an additive manifest value;
+- No protocol break: `observation/joint_target` and `cadence` are additive;
   the API version stays 1.0.
+- Do not run Phase B with the station in clock mode. The client cadence is
+  opt-in for this session; clock mode clamps the 27.7 ms source holds and makes
+  D1/E1/E2 not source-paced.
 - Do not run the old fixed 15 Hz replay and present it as C1 or D1. It is D2,
   the control.
 - Do not start `artoo` while `droid-nuc` or the camera bridge is up, and do
@@ -1141,28 +1390,40 @@ session's evidence.
 - Do not delete the old A0 or D2 runs. They are the comparison.
 - Do not edit, merge, or push on the bench checkouts. If a fix is needed there,
   stop and report it.
-- Do not call A1/B1 "reach" or "hover" without the flange numbers from §7.4.
+- Do not call A1/B1 "reach" or "hover" without the video and the
+  fingertip-to-block-top clearance from §7.4. Do not describe the 5–10 cm
+  replay offset as a policy hover: the old policy traces differ by ≤ 2.7 cm in
+  FK z.
 
-## Appendix: places where the design was ambiguous, and how this runbook resolves them
+## Appendix: how this runbook resolves the open points in the design
 
-1. **C1/E2 pace mode.** The frozen CLI table allows `--pace fixed`; the
-   experiment matrix was corrected to `--pace source` for C1/E2 because A1's
-   command intervals are not uniform (66.7 / 126.7 / 27 ms) and only `source`
-   replays them. `--pace fixed` is kept as a labelled optional control.
-2. **"joint RMS against the commanded target" (E1/E2).** This runbook uses
-   the M2b comparator: RMS of `q_replay - q_source` over paired steps. If the
-   intent was `q_realized - q_d_ref`, the threshold is physically different
-   (the soft impedance does not reach a step target in one tick), and the
-   metric should be stated before the session.
-3. **B1 vs A1 reach threshold.** The design requires a stated threshold but
-   fixes none. This runbook pre-registers one in §1 before A1 and applies it
-   to the FK numbers from §7.4.
+1. **C1/E2 pace mode.** The experiment matrix uses `--pace source` for C1/E2:
+   A1's command intervals are not uniform (66.7 / 126.7 / ~22–27 ms) and only
+   `source` replays them. `--pace fixed` is kept as a labelled optional
+   control, not the like-for-like mode.
+2. **E1/E2 metric.** The design's "RMS against the commanded target" is
+   implemented as `q_realized − joint_target` with the one-row backfill
+   described in §1 (row `k+1` observation versus row `k` target). This is
+   distinct from the M2b joints-vs-source comparator used for C1/D1. If the
+   lead intends the comparator to be replay-vs-source for E as well, the
+   expected 0.002–0.005 rad figure does not apply to that metric.
+3. **B1 vs A1 reach/hover.** The design requires the call from the video plus
+   the fingertip-to-block-top clearance and states that FK alone does not
+   support a 5–10 cm hover. The runbook pre-registers that call in §1 and logs
+   the block top and fingertip z in §7.2/§7.4.
 4. **`--pace source` for new recordings.** The frozen reconstruction is
-   `t_wall_s + policy_infer_ms`. New A1 recordings also carry `t_apply_s` and
-   `hold_prev_ms`; if the implementation prefers those for new sources, the
-   reconstructed C1/E2 intervals should agree to within observe-time jitter.
-   `replay.json`'s source-hold median/min/max is the check.
+   `t_wall_s + policy_infer_ms`, clipped to [1, 500] ms. New A1 recordings also
+   carry `t_apply_s`/`hold_prev_ms`; if the implementation prefers those for
+   new sources, the reconstructed C1/E2 intervals should agree to within
+   observe-time jitter. `replay.json`'s source-hold min/median/max is the
+   check, and the replay `hold_prev_ms` clusters are the achieved check.
 5. **`hold_prev_ms` and inference.** `hold_prev_ms` is the hold of the
-   *previous* command, so the ~126.7 ms hold appears on the `inferred=1` row
-   (its cycle contains the inference) and the ~27 ms hold on the next row.
-   Compare like with like when reading the histogram.
+   *previous* command, so the long hold (~126.7 ms for A1, ~148.7 ms for A0)
+   appears on the `inferred=1` row and the short hold (~22–27 ms) on the next
+   row. Compare like with like when reading the histogram.
+6. **D0 scope.** The design says "2 runs, 400 steps" and does not name the
+   sources. This runbook uses the two A0 runs that are already 400 steps
+   (`235048Z`, `235246Z`), which also avoids `234958Z`'s 905 ms bridge stall.
+7. **D1 expectation.** The pre-registered 6–35 % (mean ~22 %) reduction comes
+   from the offline plant model, not from the earlier 60 %. A
+   > 60 % reduction is recorded as a model failure, not a success to chase.
