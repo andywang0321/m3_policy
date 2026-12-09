@@ -250,6 +250,43 @@ PREFLIGHT OK
 
 Do not run the rollout if any line says `FAIL`.
 
+## What the loop records (fixed openpi loop)
+
+The runner implements openpi's DROID iteration. One cycle is:
+
+1. `t0 = clock()`;
+2. `robot.observe()` — a fresh observation at the start of the cycle;
+3. build the request and infer when the chunk is spent;
+4. `t_apply = clock()`, `robot.step(action)` — the adapter sends the action
+   and does not sleep;
+5. sleep until `t0 + 1/15 s`; skip the sleep when the iteration overran;
+6. record and repeat.
+
+The command-to-command interval is therefore
+`max(66.7 ms, observe + infer + apply)`. The observation is inside the paced
+period. A normal iteration is ~66.7 ms; an iteration that runs inference
+overruns the period. The old adapter observed *after* its paced sleep, which
+made every command ~88.8 ms (11.2 Hz); that uniform 88.8 ms was the adapter
+artifact, not the openpi cadence [R: `investigation/next-session-design.md` §0].
+
+`steps.csv` keeps the old columns and appends `t_apply_s`, `hold_prev_ms`,
+`joint_velocity_0..6`, `joint_target_0..6` after `warnings`:
+
+- `t_wall_s` — cycle start (observation time), monotonic since episode start;
+- `t_apply_s` — command send time, same origin;
+- `hold_prev_ms` — `t_apply_s[i] - t_apply_s[i-1]`, the measured hold of the
+  previous command, `-1` on the first row;
+- `step_ms` — the `RobotEnv.step` call duration (the send only, ~ms); it no
+  longer contains the pacing sleep or the observation;
+- `joint_target_*` — reconstructed `q + 0.2 * v / max(max|v|, 1)` on this
+  stack; `run.json.robot.joint_target` says `reconstructed`.
+
+Expected for a healthy fixed-loop run: `hold_prev_ms` median 66.7 ± 2 ms,
+inference rows above 80 ms, and no uniform 88.8 ms. The ~126.7 ms hold on an
+`inferred=1` row is the cycle that ran inference; the following hold is short
+(~27 ms) because the overrun shifted the phase. That is the loop working, not
+the station truncating an action.
+
 ## 6. Rollout
 
 Inside the container:
@@ -280,15 +317,31 @@ head -3 /home/andy/m3_policy/runs/official-*/steps.csv
 ```
 
 `run.json` records the open-loop horizon (8), prompt, package/git versions,
-and the openpi server metadata. `steps.csv` is the per-step action and state
-trace used for the A/B and for hover diagnosis.
+the openpi server metadata, and `robot.joint_target` (`reconstructed` on this
+stack). `steps.csv` is the per-step action and state trace used for the A/B and
+for hover diagnosis; it carries the timing columns described above. A healthy
+600-step run takes about 40–45 s (600 × 66.7 ms plus the inference overruns),
+not the ~53 s of the old uniform 88.8 ms loop.
 
-## Hover diagnostic: replay actions on the other stack
+## Replay diagnostic (pace-controlled)
 
-If a neodroid rollout hovers or wiggles around an object, take its
-`steps.csv` and replay the logged actions on the official stack. This removes
-the policy from the loop: same start pose, same action sequence, different
-controller.
+If a rollout hovers or wiggles, take its `steps.csv` and replay the logged
+actions on the other stack. This removes the policy from the loop: same reset
+pose, same action stream, different controller. It is a plant diagnostic, not
+a policy measurement: the replay is open loop, and DROID's relative action law
+integrates any per-tick plant difference.
+
+The replay is paced. Two flags remove the two old confounds:
+
+- `--pace source` holds each action for the recording's own command interval,
+  reconstructed from `t_wall_s + policy_infer_ms` (new recordings also carry
+  `t_apply_s`); `--pace fixed --hold-ms 66.667` holds every action for the
+  openpi period and is a nominal control, not a like-for-like replay.
+- `--track-target` builds the absolute target
+  `q_d_ref = q_ref + 0.2 * v_ref / max(1, max|v_ref|)` from each source row and
+  sends `clip((q_d_ref - q_observed) / 0.2, -1, 1)`. It tests the controller
+  law without the relative-action integrator and should track to ~mrad (M2b:
+  0.0023 rad RMS [R]).
 
 Inside the same `docker exec` shell as the official rollout:
 
@@ -296,15 +349,18 @@ Inside the same `docker exec` shell as the official rollout:
 python -m m3_policy.replay \
   --stack official \
   --steps /m3_policy/runs/neodroid-.../steps.csv \
-  --out /m3_policy/runs
+  --out /m3_policy/runs \
+  --bridge-url http://10.42.0.1:8765 \
+  --pace source \
+  --track-target
 ```
 
 The replay writes `runs/replay-official-.../replay_steps.csv` and
-`replay.json`. It calls `reset()` once, then steps the logged actions exactly
-(no policy, no re-binarization, no clipping), at 15 Hz. If the realized
-`joint_*` and `gripper_position` columns match the source trace, the controller
-is faithful and the hover is policy/chunking; if they diverge, the station or
-controller is implicated.
+`replay.json`. `replay.json` records `pace`, `hold_ms`, `track_target`, and
+the source-hold min/median/max; check that `pace` is `source` (not the fixed
+fallback) before reading the comparison. If the realized `joint_*` and
+`gripper_position` columns match the source trace, the controller is faithful
+at that rate; if they diverge, the plant or the state path is implicated.
 
 ## 7. Teardown
 
@@ -333,3 +389,6 @@ runbook.
 | wrong path `/home/andy/droid` vs `/app` | container uses `/app` | set `DROID_ROOT=/app` inside the container |
 | chunk shape error | policy returned a short chunk | expected `(15, 8)` for pi05; the runner accepts any row count >= horizon and columns >= 8 |
 | `RobotEnv` moves the arm unexpectedly at startup | constructor did a reset | this runner passes `do_reset=False`; check the mounted wrapper/parameters if you see otherwise |
+| `hold_prev_ms` missing from `steps.csv` | the loop branch is not in the client container | check the host checkout hash and the `-v /home/andy/m3_policy:/m3_policy:ro` mount; recreate `droid-client` |
+| `hold_prev_ms` median 88.8 ms and uniform | the old loop is still running (the adapter sleeps and observes after the paced period) | same as above; rerun the rollout, do not compare it with a neodroid run |
+| unknown option `--pace`, `--hold-ms`, or `--track-target` | the replay branch is not on this checkout | stop; check `git rev-parse` and `replay --help`; do not run the old fixed 15 Hz replay as a like-for-like comparison |
