@@ -43,14 +43,24 @@ is retired. `m3_policy` is never installed on `bb8`.
 
 ## Loop semantics
 
-For both stacks, one cycle is:
+For both stacks, one cycle is openpi's DROID iteration:
 
-1. observe the station (two RGB images, seven joint positions, gripper);
-2. build the openpi DROID request (`resize_with_pad(224)`, joint/gripper keys,
+1. `t0 = clock()`;
+2. observe the station at the start of the period (two RGB images, seven joint
+   positions, gripper; joint velocity and target when the stack has them);
+3. build the openpi DROID request (`resize_with_pad(224)`, joint/gripper keys,
    prompt);
-3. infer a chunk when the current chunk is spent (default horizon 8);
-4. binarize the gripper at 0.5, clip the 8-vector to `[-1, 1]`;
-5. step the robot, then observe again.
+4. infer a chunk when the current chunk is spent (default horizon 8);
+5. binarize the gripper at 0.5, clip the 8-vector to `[-1, 1]`;
+6. `t_apply = clock()`, step the robot; the adapters only send the action, the
+   runner owns the pace;
+7. sleep until `t0 + 1/15 s`; if the iteration overran, do not sleep.
+
+So the command-to-command interval is `max(66.7 ms, observe + infer + apply)`.
+The observation is inside the paced period, and an inference overrun is not
+compensated by shortening the next hold. The official stack needs no adapter
+sleep; the neodroid station already blocks its `step` to its grid, so the
+runner's remaining sleep is zero there.
 
 pi05-DROID returns a `(15, 8)` chunk; the runner accepts any `(rows >= horizon,
 columns >= 8)` chunk and uses the first 8 columns. It does **not** assert the
@@ -59,9 +69,19 @@ DROID+ uses 10 of 15. The horizon is recorded in `run.json`.
 
 Each run writes:
 
-- `run.json` — stack, prompt, horizon, policy server metadata, robot details,
+- `run.json` — stack, prompt, horizon, policy server metadata, robot details
+  (including whether `joint_target` is `measured` or `reconstructed`),
   git/package versions;
-- `steps.csv` — step, timing, action 8-vector, joint state, gripper, warnings;
+- `steps.csv` — step, timing, action 8-vector, joint state, gripper, warnings,
+  then `t_apply_s`, `hold_prev_ms`, `joint_velocity_0..6`,
+  `joint_target_0..6`. `t_wall_s` is the cycle start (observation time) and
+  `t_apply_s` the command send time, both monotonic since episode start.
+  `hold_prev_ms` is the measured previous command interval (`-1` on the first
+  row). `step_ms` is the `robot.step` call duration only. `joint_target_*` is
+  reconstructed as `q + 0.2 * v / max(max|v|, 1)` from the pre-action
+  observation and action; when the stack provides measured targets, the
+  previous row is backfilled from the next observation (the last row is always
+  reconstructed);
 - `result.json` — duration, step count, expected-failure string.
 
 There is deliberately no video, trial framework, pandas, moviepy, or PIL

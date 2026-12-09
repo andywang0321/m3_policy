@@ -16,12 +16,40 @@ from m3_policy.manifest import (
 )
 from m3_policy.types import EpisodeResult, StepRecord
 
+OLD_HEADER = (
+    ["step", "t_wall_s", "inferred", "policy_infer_ms", "step_ms"]
+    + [f"action_{index}" for index in range(8)]
+    + [f"joint_{index}" for index in range(7)]
+    + ["gripper_position", "warnings"]
+)
+NEW_HEADER = (
+    ["t_apply_s", "hold_prev_ms"]
+    + [f"joint_velocity_{index}" for index in range(7)]
+    + [f"joint_target_{index}" for index in range(7)]
+)
 
-def _step(step: int = 0) -> StepRecord:
+
+def _step(step: int = 0, instrumented: bool = True) -> StepRecord:
+    if instrumented:
+        return StepRecord(
+            step=step,
+            t_wall_s=0.5,
+            inferred=step % 2 == 0,
+            policy_infer_ms=12.5,
+            step_ms=70.0,
+            action=tuple([0.1] * 8),
+            joint_position=tuple([0.2] * 7),
+            gripper_position=0.5,
+            warnings=("late_action",),
+            t_apply_s=0.6,
+            hold_prev_ms=66.7,
+            joint_velocity=tuple([0.25] * 7),
+            joint_target=tuple([0.5] * 7),
+        )
     return StepRecord(
         step=step,
         t_wall_s=0.5,
-        inferred=step % 2 == 0,
+        inferred=False,
         policy_infer_ms=12.5,
         step_ms=70.0,
         action=tuple([0.1] * 8),
@@ -29,6 +57,13 @@ def _step(step: int = 0) -> StepRecord:
         gripper_position=0.5,
         warnings=("late_action",),
     )
+
+
+def _read_rows(steps) -> list:
+    with tempfile.TemporaryDirectory() as directory:
+        path = write_steps_csv(Path(directory), steps)
+        with path.open(newline="") as stream:
+            return list(csv.reader(stream))
 
 
 class TestRunManifest(unittest.TestCase):
@@ -50,18 +85,33 @@ class TestRunManifest(unittest.TestCase):
 
 
 class TestStepsCsv(unittest.TestCase):
-    def test_header_and_row(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = write_steps_csv(Path(directory), [_step(0), _step(1)])
-            with path.open(newline="") as stream:
-                rows = list(csv.reader(stream))
-        self.assertEqual(rows[0][:5], ["step", "t_wall_s", "inferred", "policy_infer_ms", "step_ms"])
-        self.assertEqual(len(rows[0]), 22)
+    def test_old_columns_keep_their_order(self) -> None:
+        rows = _read_rows([_step(0), _step(1)])
+        self.assertEqual(rows[0][: len(OLD_HEADER)], OLD_HEADER)
         self.assertEqual(rows[1][0], "0")
         self.assertEqual(rows[1][2], "1")
-        self.assertEqual(len(rows[1]), 22)
         self.assertEqual(rows[2][2], "0")
-        self.assertEqual(rows[1][-1], "late_action")
+        self.assertEqual(rows[1][21], "late_action")
+
+    def test_new_columns_are_appended_after_warnings(self) -> None:
+        rows = _read_rows([_step(0)])
+        header = rows[0]
+        self.assertEqual(header[len(OLD_HEADER) :], NEW_HEADER)
+        self.assertEqual(len(header), 38)
+        self.assertEqual(len(rows[1]), 38)
+
+    def test_instrumented_row_values(self) -> None:
+        row = _read_rows([_step(0)])[1]
+        self.assertEqual(row[22:24], ["0.600000", "66.700000"])
+        self.assertEqual(row[24:31], ["0.250000"] * 7)
+        self.assertEqual(row[31:38], ["0.500000"] * 7)
+
+    def test_uninstrumented_row_writes_nan_and_hold_default(self) -> None:
+        row = _read_rows([_step(0, instrumented=False)])[1]
+        self.assertEqual(row[22], "nan")
+        self.assertEqual(row[23], "-1.000000")
+        self.assertEqual(row[24:31], ["nan"] * 7)
+        self.assertEqual(row[31:38], ["nan"] * 7)
 
     def test_episode_result_is_written(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

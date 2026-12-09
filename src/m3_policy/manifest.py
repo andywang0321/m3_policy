@@ -7,17 +7,22 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, Tuple
 
 from .types import EpisodeResult, StepRecord
 
 ACTION_SIZE = 8
 JOINT_COUNT = 7
+# Old columns keep their order; instrumentation is appended after ``warnings``.
+# ``step_ms`` is the ``robot.step`` call duration only; the runner owns pacing.
 CSV_HEADER = (
     ["step", "t_wall_s", "inferred", "policy_infer_ms", "step_ms"]
     + [f"action_{index}" for index in range(ACTION_SIZE)]
     + [f"joint_{index}" for index in range(JOINT_COUNT)]
     + ["gripper_position", "warnings"]
+    + ["t_apply_s", "hold_prev_ms"]
+    + [f"joint_velocity_{index}" for index in range(JOINT_COUNT)]
+    + [f"joint_target_{index}" for index in range(JOINT_COUNT)]
 )
 
 
@@ -117,4 +122,13 @@ def _step_row(step: StepRecord) -> list:
     row.extend(f"{value:.6f}" for value in step.joint_position)
     row.append(f"{step.gripper_position:.6f}")
     row.append("|".join(step.warnings))
+    row.append(f"{step.t_apply_s:.6f}")
+    row.append(f"{step.hold_prev_ms:.6f}")
+    row.extend(_vector_values(step.joint_velocity))
+    row.extend(_vector_values(step.joint_target))
     return row
+
+
+def _vector_values(values: Tuple[float, ...]) -> list:
+    """Seven formatted values; missing entries are ``nan``."""
+    return [f"{values[index]:.6f}" if index < len(values) else "nan" for index in range(JOINT_COUNT)]
