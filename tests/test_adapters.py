@@ -58,27 +58,38 @@ class _FakeDroidEnv:
 
 class _FakeThreepioRobot:
     declared_observations: dict = {}
+    # ``None`` models a station that predates the T6 ``cadence`` spec field.
+    cadence = "clock"
 
     def __init__(self, host: str, port: int, rate: float) -> None:
-        self.host = host
-        self.port = port
-        self.rate = rate
-        self.actions = []
+        self.host, self.port, self.rate = host, port, rate
+        self.actions, self.holds, self.spec_calls, self._ticks = [], [], 0, 0
         self.manifest = SimpleNamespace(
             station="droid",
             api_version="1.0",
             rate_hz=15.0,
             observations=dict(self.declared_observations),
         )
-        self._warnings = ["late_action"]
-        self._extra: dict = {}
+        self._warnings, self._extra = ["late_action"], {}
+
+    def spec(self) -> dict:
+        self.spec_calls += 1
+        data = {"achieved_rate_hz": 15.0, "tick_jitter_ms": 0.5}
+        if self.cadence is not None:
+            data["cadence"] = self.cadence
+        return data
 
     def reset(self) -> dict:
+        self._ticks = 0
         return self._observation(0.0)
 
-    def step(self, action) -> dict:
-        self.actions.append(np.asarray(action))
-        return self._observation(0.1 * len(self.actions))
+    def step(self, action=None) -> dict:
+        if action is None:
+            self.holds.append(None)
+        else:
+            self.actions.append(np.asarray(action))
+        self._ticks += 1
+        return self._observation(0.1 * self._ticks)
 
     @property
     def last_warnings(self):
@@ -124,6 +135,11 @@ def _with_threepio(robot_class=_FakeThreepioRobot):
     fake_threepio = types.ModuleType("threepio")
     fake_threepio.Robot = robot_class
     return mock.patch.dict(sys.modules, {"threepio": fake_threepio})
+
+
+def _with_cadence(cadence):
+    """Report ``cadence`` from the fake spec; ``None`` drops the T6 field."""
+    return mock.patch.object(_FakeThreepioRobot, "cadence", cadence)
 
 
 class TestOfficialAdapter(unittest.TestCase):
@@ -227,6 +243,46 @@ class TestNeodroidAdapter(unittest.TestCase):
         self.assertAlmostEqual(initial.joint_position[0], 0.0)
         self.assertAlmostEqual(cached.joint_position[0], 0.0)
         self.assertAlmostEqual(updated.joint_position[0], 0.1)
+
+    def test_clock_cadence_observe_returns_the_cache_without_a_hold(self) -> None:
+        for station_cadence in ("clock", None):
+            with _with_threepio(), _with_cadence(station_cadence):
+                robot = NeodroidRobot("10.42.0.1", 9090, 15.0)
+                initial = robot.reset()
+                first = robot.observe()
+                second = robot.observe()
+                station = robot._robot
+            self.assertIs(first, initial)
+            self.assertIs(second, initial)
+            self.assertEqual(station.holds, [])
+            self.assertEqual(station.spec_calls, 1)
+            self.assertEqual(robot.details()["cadence"], "clock")
+
+    def test_client_cadence_observe_holds_for_a_fresh_observation(self) -> None:
+        with _with_threepio(), _with_cadence("client"):
+            robot = NeodroidRobot("10.42.0.1", 9090, 15.0)
+            reset = robot.reset()
+            first = robot.observe()
+            action = np.arange(8, dtype=np.float64)
+            robot.step(action)
+            second = robot.observe()
+            station = robot._robot
+        self.assertEqual(station.spec_calls, 1)
+        # One hold per observe; the command is still sent exactly once.
+        self.assertEqual(station.holds, [None, None])
+        self.assertEqual(len(station.actions), 1)
+        np.testing.assert_allclose(station.actions[0], action)
+        np.testing.assert_allclose(
+            [reset.joint_position[0], first.joint_position[0], second.joint_position[0]], [0.0, 0.1, 0.3]
+        )
+
+    def test_details_report_the_station_cadence_and_the_declared_target(self) -> None:
+        with _with_threepio(_FakeThreepioWithTargets), _with_cadence("client"):
+            client = NeodroidRobot("10.42.0.1", 9090, 15.0).details()
+        with _with_threepio(), _with_cadence(None):
+            old = NeodroidRobot("10.42.0.1", 9090, 15.0).details()
+        self.assertEqual((client["cadence"], client["joint_target"]), ("client", "measured"))
+        self.assertEqual((old["cadence"], old["joint_target"]), ("clock", "reconstructed"))
 
     def test_extracts_joint_velocity_and_target_when_present(self) -> None:
         with _with_threepio(_FakeThreepioWithTargets):
