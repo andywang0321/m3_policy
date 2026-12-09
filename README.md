@@ -78,8 +78,10 @@ Each run writes:
   `t_apply_s` the command send time, both monotonic since episode start.
   `hold_prev_ms` is the measured previous command interval (`-1` on the first
   row). `step_ms` is the `robot.step` call duration only. `joint_target_*` is
-  the station's measured target when it provides one, otherwise reconstructed
-  as `q + 0.2 * v / max(max|v|, 1)` from the pre-action observation and action;
+  reconstructed as `q + 0.2 * v / max(max|v|, 1)` from the pre-action
+  observation and action; when the stack provides measured targets, the
+  previous row is backfilled from the next observation (the last row is always
+  reconstructed);
 - `result.json` — duration, step count, expected-failure string.
 
 There is deliberately no video, trial framework, pandas, moviepy, or PIL

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 from typing import Callable, List, Optional, Tuple
 
 import numpy as np
@@ -51,7 +52,10 @@ def run_episode(
     try:
         robot.reset()
         for step in range(config.max_steps):
-            record, previous_apply_s = _cycle(robot, executor, config, step, started, previous_apply_s, clock, sleep)
+            record, previous_apply_s, observation = _cycle(
+                robot, executor, config, step, started, previous_apply_s, clock, sleep
+            )
+            _backfill_measured_target(records, observation)
             records.append(record)
     except KeyboardInterrupt:
         raise
@@ -81,7 +85,7 @@ def _cycle(
     previous_apply_s: float,
     clock: Clock,
     sleep: Sleep,
-) -> Tuple[StepRecord, float]:
+) -> Tuple[StepRecord, float, RobotObservation]:
     cycle_started_s = clock()
     observation = robot.observe()
     action, infer_ms = executor.act(build_policy_request(observation, config.prompt))
@@ -104,9 +108,9 @@ def _cycle(
         t_apply_s=t_apply_s - started_s,
         hold_prev_ms=_hold_prev_ms(previous_apply_s, t_apply_s),
         joint_velocity=_optional_vector(observation.joint_velocity),
-        joint_target=_joint_target(observation, action),
+        joint_target=_reconstruct_target(observation.joint_position, action),
     )
-    return record, t_apply_s
+    return record, t_apply_s, observation
 
 
 def _sleep_until_period_end(cycle_started_s: float, clock: Clock, sleep: Sleep) -> None:
@@ -129,11 +133,18 @@ def _optional_vector(values: Optional[np.ndarray]) -> Tuple[float, ...]:
     return tuple(float(value) for value in values)
 
 
-def _joint_target(observation: RobotObservation, action: np.ndarray) -> Tuple[float, ...]:
-    """The target held during this command: the station's measured value if any."""
-    if observation.joint_target is not None:
-        return tuple(float(value) for value in observation.joint_target)
-    return _reconstruct_target(observation.joint_position, action)
+def _backfill_measured_target(records: List[StepRecord], observation: RobotObservation) -> None:
+    """Replace the previous row's reconstructed target with the one measured since it.
+
+    The observation at the start of cycle ``k`` is the station's response to
+    command ``k - 1``, so only the previous row may use it; the current row
+    always reconstructs, and the last row stays reconstructed because no later
+    observation exists. The reset observation is never backfilled (no records).
+    """
+    measured = observation.joint_target
+    if measured is None or not records:
+        return
+    records[-1] = replace(records[-1], joint_target=tuple(float(value) for value in measured))
 
 
 def _reconstruct_target(joint_position: np.ndarray, action: np.ndarray) -> Tuple[float, ...]:

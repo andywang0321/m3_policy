@@ -105,8 +105,11 @@ class StepRecord:
     ``t_wall_s`` is the cycle start (observation time), ``t_apply_s`` the
     command send time, both monotonic since episode start. ``hold_prev_ms`` is
     the measured interval since the previous command (``-1`` on the first
-    row). ``step_ms`` is the ``robot.step`` call duration only. The new fields
-    have defaults so older constructors keep working.
+    row). ``step_ms`` is the ``robot.step`` call duration only. ``joint_target``
+    is the measured target held during the command, backfilled from the next
+    observation when the stack provides it; otherwise reconstructed; the last
+    row is always reconstructed. The new fields have defaults so older
+    constructors keep working.
     """
 
     step: int

@@ -11,6 +11,9 @@ import numpy as np
 
 from m3_policy.neodroid import NeodroidRobot
 from m3_policy.official import OfficialRobot
+from m3_policy.runner import run_episode
+from m3_policy.types import EpisodeConfig
+from tests.support import FakeClock, FakePolicy, FakeSleep, make_chunk
 
 
 def _images() -> dict:
@@ -123,6 +126,25 @@ class TestOfficialAdapter(unittest.TestCase):
         self.assertEqual(observation.joint_position.shape, (7,))
         self.assertAlmostEqual(observation.gripper_position, 0.3)
         np.testing.assert_allclose(observation.joint_velocity, np.full(7, 0.5, dtype=np.float32))
+        self.assertIsNone(observation.joint_target)
+
+    def test_runner_rows_are_reconstructed_without_a_measured_target(self) -> None:
+        clock = FakeClock()
+        with _with_droid_env():
+            robot = OfficialRobot()
+            result = run_episode(
+                robot,
+                FakePolicy([make_chunk(4, value=0.5)], clock=clock),
+                EpisodeConfig("pick", max_steps=2, open_loop_horizon=1),
+                clock,
+                sleep=FakeSleep(clock),
+            )
+            measured = robot.observe().joint_target
+        self.assertIsNone(measured)
+        # q is 0.1 * get_observation call: 0.2 then 0.3; target = q + 0.2 * 0.5.
+        for step, expected in zip(result.steps, [0.3, 0.4]):
+            self.assertEqual(len(step.joint_target), 7)
+            self.assertAlmostEqual(step.joint_target[0], expected)
 
     def test_reset_moves_the_env_and_returns_the_first_observation(self) -> None:
         with _with_droid_env():
@@ -169,7 +191,25 @@ class TestNeodroidAdapter(unittest.TestCase):
         self.assertEqual(warnings, ["late_action"])
         self.assertEqual(details["station"], "droid")
         self.assertEqual(details["control_rate_hz"], "15")
-        self.assertEqual(details["joint_target"], "measured")
+        self.assertEqual(details["joint_target"], "reconstructed")
+
+    def test_details_joint_target_is_honest_before_and_after_a_plain_observation(self) -> None:
+        with _with_threepio():
+            robot = NeodroidRobot("10.42.0.1", 9090, 15.0)
+            before = robot.details()["joint_target"]
+            robot.reset()
+            after = robot.details()["joint_target"]
+        self.assertEqual(before, "reconstructed")
+        self.assertEqual(after, "reconstructed")
+
+    def test_details_reports_measured_target_once_it_arrives(self) -> None:
+        with _with_threepio(_FakeThreepioWithTargets):
+            robot = NeodroidRobot("10.42.0.1", 9090, 15.0)
+            before = robot.details()["joint_target"]
+            robot.reset()
+            after = robot.details()["joint_target"]
+        self.assertEqual(before, "reconstructed")
+        self.assertEqual(after, "measured")
 
     def test_observe_returns_the_cached_observation(self) -> None:
         with _with_threepio():

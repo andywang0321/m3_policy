@@ -131,7 +131,7 @@ class TestStepRecords(unittest.TestCase):
     def test_actions_are_postprocessed(self) -> None:
         clock = FakeClock()
         chunk = np.full((4, 8), 2.0, dtype=np.float32)
-        result, _ = _episode(FakeRobot(clock=clock), FakePolicy([chunk], clock=clock), _single_step(), clock)
+        result, _ = _episode(FakeRobot(clock=clock), FakePolicy([chunk], clock=clock), _config(1), clock)
         self.assertEqual(result.steps[0].action[-1], 1.0)
         self.assertEqual(result.steps[0].action[0], 1.0)
 
@@ -152,23 +152,34 @@ class TestStepRecords(unittest.TestCase):
         self.assertEqual(record.joint_velocity, ())
         self.assertEqual(record.joint_target, ())
 
-    def test_records_joint_velocity_and_measured_target_from_the_observation(self) -> None:
+    def test_records_joint_velocity_from_the_observation(self) -> None:
         clock = FakeClock()
-        observation = make_observation(
-            seed=0,
-            joint_velocity=np.full(7, 0.25, dtype=np.float32),
-            joint_target=np.full(7, 0.5, dtype=np.float32),
-        )
+        observation = make_observation(seed=0, joint_velocity=np.full(7, 0.25, dtype=np.float32))
         robot = FakeRobot(observations=[observation], clock=clock)
-        result, _ = _episode(robot, FakePolicy([make_chunk(4)], clock=clock), _single_step(), clock)
+        result, _ = _episode(robot, FakePolicy([make_chunk(4)], clock=clock), _config(1), clock)
         self.assertEqual(result.steps[0].joint_velocity, tuple([0.25] * 7))
-        self.assertEqual(result.steps[0].joint_target, tuple([0.5] * 7))
+        # The observation's target belongs to the previous command, so the current row reconstructs.
+        self.assertEqual(result.steps[0].joint_target, tuple([0.0] * 7))
+
+    def test_measured_target_is_backfilled_from_the_next_observation(self) -> None:
+        clock = FakeClock()
+        observations = [
+            make_observation(seed=0, joint_target=np.full(7, 9.0, dtype=np.float32)),
+            make_observation(seed=1, joint_target=np.full(7, 1.0, dtype=np.float32)),
+        ]
+        robot = FakeRobot(observations=observations, clock=clock)
+        result, _ = _episode(robot, FakePolicy([make_chunk(8)], clock=clock), _config(2), clock)
+        # The reset observation target (9.0) is never used; row 0 gets cycle 1's measured 1.0.
+        self.assertEqual(result.steps[0].joint_target, tuple([1.0] * 7))
+        # The last row has no later observation, so it keeps its reconstruction from q=0.1.
+        for value in result.steps[1].joint_target:
+            self.assertAlmostEqual(value, 0.1)
 
     def test_target_is_reconstructed_when_the_stack_has_none(self) -> None:
         clock = FakeClock()
         chunk = np.full((2, 8), 0.5, dtype=np.float32)
         robot = FakeRobot(observations=[make_observation(seed=2)], clock=clock)
-        result, _ = _episode(robot, FakePolicy([chunk], clock=clock), _single_step(), clock)
+        result, _ = _episode(robot, FakePolicy([chunk], clock=clock), _config(1), clock)
         target = result.steps[0].joint_target
         self.assertEqual(len(target), 7)
         self.assertEqual(result.steps[0].joint_velocity, ())
@@ -184,8 +195,8 @@ class TestStepRecords(unittest.TestCase):
             make_observation(joint_target=np.zeros(8, dtype=np.float32))
 
 
-def _single_step() -> EpisodeConfig:
-    return EpisodeConfig("pick", max_steps=1, open_loop_horizon=1)
+def _config(max_steps: int) -> EpisodeConfig:
+    return EpisodeConfig("pick", max_steps=max_steps, open_loop_horizon=1)
 
 
 if __name__ == "__main__":

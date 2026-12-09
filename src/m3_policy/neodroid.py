@@ -34,21 +34,24 @@ class NeodroidRobot:
         self._port = port
         self._rate = rate
         self._cache: Optional[RobotObservation] = None
+        self._joint_target_measured = False
 
     def reset(self) -> RobotObservation:
         """Reset the station, cache tick-zero, and return it."""
-        self._cache = _extract(self._robot.reset())
+        self._cache = self._cache_observation(self._robot.reset())
         return self._cache
 
     def observe(self) -> RobotObservation:
         """Return the observation cached by the last ``reset`` or ``step``."""
         if self._cache is None:
             raise RuntimeError("observe called before reset")
+        if self._cache.joint_target is not None:
+            self._joint_target_measured = True
         return self._cache
 
     def step(self, action: np.ndarray) -> None:
         """Send one action; the station paces it, and its observation replaces the cache."""
-        self._cache = _extract(self._robot.step(np.asarray(action, dtype=np.float64)))
+        self._cache = self._cache_observation(self._robot.step(np.asarray(action, dtype=np.float64)))
 
     def drain_warnings(self) -> List[str]:
         """Return and drain the station's warnings since the last read."""
@@ -65,12 +68,17 @@ class NeodroidRobot:
             "station": str(manifest.station),
             "api_version": str(manifest.api_version),
             "control_rate_hz": f"{manifest.rate_hz:g}",
-            "joint_target": "measured",
+            "joint_target": "measured" if self._joint_target_measured else "reconstructed",
         }
 
     def close(self) -> None:
         """Close the WebSocket session."""
         self._robot.close()
+
+    def _cache_observation(self, raw: Mapping[str, Any]) -> RobotObservation:
+        observation = _extract(raw)
+        self._joint_target_measured = self._joint_target_measured or observation.joint_target is not None
+        return observation
 
 
 def readiness_probe(host: str, port: int, timeout_s: float) -> Tuple[bool, str]:
