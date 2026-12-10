@@ -41,12 +41,14 @@ def build_policy_request(observation: RobotObservation, prompt: str) -> Dict[str
     }
 
 
-def validate_chunk(response: Any, horizon: int) -> np.ndarray:
-    """Extract ``(horizon, 8)`` from a policy response.
+def validate_chunk(response: Any, horizon: int, full: bool = False) -> np.ndarray:
+    """Extract the actions from a policy response.
 
     pi05-DROID returns a ``(15, 8)`` chunk and older pi0 examples return
-    ``(10, 8)``; neither length is asserted. Any chunk with at least
-    ``horizon`` rows and at least 8 columns is accepted.
+    ``(10, 8)``; neither length is asserted. Any chunk with at least ``horizon``
+    rows and at least 8 columns is accepted. By default the first ``horizon``
+    rows are returned; ``full=True`` keeps the whole chunk so the control loop
+    can use the overlap between consecutive chunks.
     """
     raw = response["actions"] if isinstance(response, Mapping) else response
     chunk = np.asarray(raw, dtype=np.float32)
@@ -58,7 +60,8 @@ def validate_chunk(response: Any, horizon: int) -> np.ndarray:
         raise ValueError(f"action chunk has {chunk.shape[0]} rows, fewer than horizon {horizon}")
     if not bool(np.isfinite(chunk).all()):
         raise ValueError("action chunk contains a non-finite number")
-    return chunk[:horizon, :ACTION_SIZE].copy()
+    rows = chunk.shape[0] if full else horizon
+    return chunk[:rows, :ACTION_SIZE].copy()
 
 
 def postprocess_action(row: np.ndarray) -> np.ndarray:

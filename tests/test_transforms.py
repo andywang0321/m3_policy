@@ -30,10 +30,17 @@ class TestValidateChunk(unittest.TestCase):
         self.assertEqual(validate_chunk({"actions": make_chunk(10)}, 8).shape, (8, 8))
         self.assertEqual(validate_chunk(make_chunk(15), 8).shape, (8, 8))
 
+    def test_full_keeps_the_whole_chunk(self) -> None:
+        self.assertEqual(validate_chunk({"actions": make_chunk(15)}, 8, full=True).shape, (15, 8))
+        self.assertEqual(validate_chunk(make_chunk(10), 8, full=True).shape, (10, 8))
+
     def test_rejects_bad_chunks(self) -> None:
         for bad in (make_chunk(7, 0.0, 0.0), make_chunk(15)[:, :7], np.zeros((1,)), np.full((15, 8), np.nan)):
             with self.assertRaises(ValueError):
                 validate_chunk({"actions": bad}, 8)
+        # The execute window is still enforced when the full chunk is kept.
+        with self.assertRaises(ValueError):
+            validate_chunk({"actions": make_chunk(7)}, 8, full=True)
 
 
 class TestPostprocessAction(unittest.TestCase):

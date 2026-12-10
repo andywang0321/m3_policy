@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
@@ -98,6 +99,40 @@ class FakePolicy:
 
     def metadata(self) -> Mapping[str, Any]:
         return dict(self._metadata)
+
+
+class GatedPolicy(FakePolicy):
+    """A ``FakePolicy`` whose ``gate_call``-th inference blocks until released.
+
+    RTC runs that inference on the worker thread, so a test can hold the future
+    pending, drive the main loop, then release it and observe the switch.
+    """
+
+    def __init__(
+        self,
+        chunks: Sequence[np.ndarray],
+        gate_call: int = 1,
+        gate_timeout_s: float = 5.0,
+        metadata: Optional[Mapping[str, Any]] = None,
+    ) -> None:
+        super().__init__(chunks, metadata=metadata)
+        self.gate_call = gate_call
+        self.gate_timeout_s = gate_timeout_s
+        self.gate = threading.Event()
+        self.started = threading.Event()
+        self.finished = threading.Event()
+
+    def infer(self, request: Mapping[str, Any]) -> Dict[str, np.ndarray]:
+        index = self.calls
+        self.requests.append(dict(request))
+        self.calls += 1
+        if index == self.gate_call:
+            self.started.set()
+            if not self.gate.wait(self.gate_timeout_s):
+                raise RuntimeError("gated inference was never released")
+        self.finished.set()
+        chunk = self.chunks[min(index, len(self.chunks) - 1)]
+        return {"actions": chunk.copy()}
 
 
 class FakeRobot:

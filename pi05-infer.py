@@ -7,6 +7,15 @@ reference cadence). The station must be client-paced
 grid clamps the period. The achieved interval is in ``steps.csv`` as
 ``hold_prev_ms``; the requested rate is in ``run.json`` as ``control_hz``.
 
+``--loop rh --execute-steps 8`` with no ``--ensembling`` is the default: openpi's
+DROID loop, i.e. block for a new chunk when the current chunk is spent and
+execute its first 8 rows. ``--loop rtc`` infers the next chunk in a background
+thread two rows before the execute horizon (``lead = min(2, max(1, E - 1))``)
+and switches when it is ready; ``--ensembling`` blends overlapping consecutive
+chunk predictions with an exponential age weight (``exp(-0.01 * age_steps)``).
+The scheme is recorded in ``run.json`` as ``loop``/``execute_steps``/
+``ensembling``.
+
 ``--view`` shows the exact wrist and exterior images the policy receives,
 side by side, in one window. It needs OpenCV and a display; ``q`` or Esc stops
 the rollout:
@@ -122,7 +131,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if "--out" not in raw and not any(arg.startswith("--out=") for arg in raw):
         args.out = f"runs/rate-{args.rate:g}"
     if not any(arg in ("-h", "--help") for arg in raw):
-        print(f"pi05-infer: rate={args.rate:g} Hz ({1000.0 / args.rate:.1f} ms per command)", flush=True)
+        print(
+            f"pi05-infer: rate={args.rate:g} Hz ({1000.0 / args.rate:.1f} ms per command), "
+            f"loop={args.loop}, execute_steps={args.execute_steps}, ensembling={args.ensembling}",
+            flush=True,
+        )
 
     robot = None
     try:

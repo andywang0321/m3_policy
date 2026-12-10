@@ -15,10 +15,11 @@ from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
-from .chunk import ActionChunkExecutor
+from .chunk import create_executor
 from .transforms import build_policy_request, postprocess_action
 from .types import (
     JOINT_COUNT,
+    ChunkExecutorPort,
     EpisodeConfig,
     EpisodeResult,
     PolicyPort,
@@ -45,7 +46,7 @@ def run_episode(
     started = clock()
     records: List[StepRecord] = []
     period_s = 1.0 / config.control_hz
-    executor = ActionChunkExecutor(policy, config.open_loop_horizon, clock=clock)
+    executor = create_executor(policy, config.open_loop_horizon, config.loop, config.ensembling, clock=clock)
     previous_apply_s = math.nan
     error = None
     try:
@@ -60,6 +61,8 @@ def run_episode(
         raise
     except Exception as exc:  # expected station/policy failures become a result value
         error = f"{type(exc).__name__}: {exc}"
+    finally:
+        executor.close()
     return EpisodeResult(steps=tuple(records), duration_s=clock() - started, error=error)
 
 
@@ -77,7 +80,7 @@ def run_episodes(
 
 def _cycle(
     robot: RobotPort,
-    executor: ActionChunkExecutor,
+    executor: ChunkExecutorPort,
     config: EpisodeConfig,
     step: int,
     started_s: float,
