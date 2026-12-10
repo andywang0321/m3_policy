@@ -36,6 +36,18 @@ class TestLoopPacing(unittest.TestCase):
         for request in sleeper.requests:
             self.assertAlmostEqual(request, PERIOD_S - 0.020, places=9)
 
+    def test_control_rate_sets_the_command_period(self) -> None:
+        clock = FakeClock()
+        robot = _timed_robot(clock)
+        policy = FakePolicy([make_chunk(4, value=0.1)], clock=clock, infer_duration_s=0.005)
+        config = EpisodeConfig("pick", max_steps=3, open_loop_horizon=1, control_hz=10.0)
+        result, sleeper = _episode(robot, policy, config, clock)
+        t_apply = [step.t_apply_s for step in result.steps]
+        self.assertAlmostEqual(t_apply[1] - t_apply[0], 0.100, places=9)
+        self.assertAlmostEqual(t_apply[2] - t_apply[1], 0.100, places=9)
+        for request in sleeper.requests:
+            self.assertAlmostEqual(request, 0.100 - 0.020, places=9)
+
     def test_observation_is_taken_at_the_cycle_start(self) -> None:
         clock = FakeClock()
         robot = _timed_robot(clock)
@@ -66,6 +78,16 @@ class TestLoopPacing(unittest.TestCase):
             expected = (current.t_apply_s - previous.t_apply_s) * 1000.0
             self.assertAlmostEqual(current.hold_prev_ms, expected, places=6)
             self.assertAlmostEqual(current.hold_prev_ms, 1000.0 * PERIOD_S, places=2)
+
+
+class TestEpisodeConfig(unittest.TestCase):
+    def test_rejects_non_positive_or_non_finite_control_rate(self) -> None:
+        for bad in (0.0, -15.0, float("nan"), float("inf"), True):
+            with self.assertRaises(ValueError):
+                EpisodeConfig("pick", control_hz=bad)  # type: ignore[arg-type]
+
+    def test_default_rate_is_fifteen_hertz(self) -> None:
+        self.assertEqual(EpisodeConfig("pick").control_hz, 15.0)
 
 
 class TestRunEpisode(unittest.TestCase):

@@ -56,13 +56,35 @@ For both stacks, one cycle is openpi's DROID iteration:
 5. binarize the gripper at 0.5, clip the 8-vector to `[-1, 1]`;
 6. `t_apply = clock()`, step the robot; the adapters only send the action, the
    runner owns the pace;
-7. sleep until `t0 + 1/15 s`; if the iteration overran, do not sleep.
+7. sleep until `t0 + 1/control_hz s` (default 15 Hz = 66.7 ms); if the
+   iteration overran, do not sleep.
 
-So the command-to-command interval is `max(66.7 ms, observe + infer + apply)`.
-The observation is inside the paced period, and an inference overrun is not
-compensated by shortening the next hold. The official stack needs no adapter
-sleep; the neodroid station already blocks its `step` to its grid, so the
-runner's remaining sleep is zero there.
+So the command-to-command interval is
+`max(1000/control_hz ms, observe + infer + apply)`. The observation is inside
+the paced period, and an inference overrun is not compensated by shortening the
+next hold. The official stack needs no adapter sleep. The neodroid station
+applies on arrival in client cadence (`[server] cadence = "client"`), so the
+runner owns the period; in the default clock cadence the station blocks its
+`step` to its grid and the runner's remaining sleep is zero.
+
+### Control-rate sweep
+
+`--rate HZ` (alias `--robot-rate`) sets the command period, `1 / rate`. 15 Hz
+is the trained DROID cadence (66.7 ms); 11.25 Hz is the lab's old official
+reference cadence (88.8 ms). The rate is in `run.json` as `control_hz`; the
+achieved interval is `steps.csv.hold_prev_ms`.
+
+```bash
+# on chopper, with the venv that has threepio (runbook §3.6)
+.venv/bin/python pi05-infer.py --prompt "pick up the tomato" --rate 15
+.venv/bin/python pi05-infer.py --prompt "pick up the tomato" --rate 11.25
+```
+
+`pi05-infer.py` writes to `runs/rate-<rate>/` unless `--out` is given. Plain
+`uv run` re-syncs the project and removes the manually installed
+`neodroid-threepio`; use `.venv/bin/python` or `uv run --no-sync`. The station
+must be client-paced for the rate to be exact; the script checks nothing, the
+runbook's station gate does.
 
 pi05-DROID returns a `(15, 8)` chunk; the runner accepts any `(rows >= horizon,
 columns >= 8)` chunk and uses the first 8 columns. It does **not** assert the
@@ -71,9 +93,9 @@ DROID+ uses 10 of 15. The horizon is recorded in `run.json`.
 
 Each run writes:
 
-- `run.json` — stack, prompt, horizon, policy server metadata, robot details
-  (including whether `joint_target` is `measured` or `reconstructed`),
-  git/package versions;
+- `run.json` — stack, prompt, horizon, `control_hz`, policy server metadata,
+  robot details (including whether `joint_target` is `measured` or
+  `reconstructed`), git/package versions;
 - `steps.csv` — step, timing, action 8-vector, joint state, gripper, warnings,
   then `t_apply_s`, `hold_prev_ms`, `joint_velocity_0..6`,
   `joint_target_0..6`. `t_wall_s` is the cycle start (observation time) and
@@ -102,6 +124,7 @@ preview. The camera bridge is the only baseline-specific extra.
 | `src/m3_policy/replay.py` | replay a logged action sequence on either stack |
 | `src/m3_policy/official.py` | DROID `RobotEnv` adapter (Python 3.8-safe) |
 | `src/m3_policy/neodroid.py` | `threepio.Robot` adapter |
+| `pi05-infer.py` | one neodroid rollout at `--rate HZ` (the rate sweep) |
 | `bb8/camera_bridge.py` | temporary baseline camera bridge |
 | `droid_remote/entrypoint.sh` | fixed DROID client entrypoint mount |
 | `droid_remote/parameters.py` | DROID client parameters mount |

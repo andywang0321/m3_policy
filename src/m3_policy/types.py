@@ -7,6 +7,7 @@ loaded there too.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from math import nan
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -83,11 +84,13 @@ class RobotObservation:
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    """One rollout's prompt and loop limits."""
+    """One rollout's prompt, loop limits, and command rate."""
 
     prompt: str
     max_steps: int = 600
     open_loop_horizon: int = 8
+    #: Command rate in hertz; the runner's period is ``1 / control_hz``.
+    control_hz: float = 15.0
 
     def __post_init__(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip():
@@ -96,6 +99,13 @@ class EpisodeConfig:
             raise ValueError("max_steps must be positive")
         if self.open_loop_horizon < 1:
             raise ValueError("open_loop_horizon must be positive")
+        if (
+            isinstance(self.control_hz, bool)
+            or not isinstance(self.control_hz, (int, float))
+            or not math.isfinite(float(self.control_hz))
+            or float(self.control_hz) <= 0.0
+        ):
+            raise ValueError("control_hz must be a finite positive number")
 
 
 @dataclass(frozen=True)

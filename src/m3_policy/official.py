@@ -16,11 +16,12 @@ CONTROL_HZ = 15.0
 class OfficialRobot:
     """The DROID app's ``RobotEnv`` behind the shared ``RobotPort``."""
 
-    def __init__(self) -> None:
+    def __init__(self, control_hz: float = CONTROL_HZ) -> None:
         # Imported here, not at module scope: the module must be importable on
         # hosts that do not have the DROID application environment.
         from droid.robot_env import RobotEnv
 
+        self._control_hz = control_hz
         self._env = RobotEnv(
             action_space="joint_velocity",
             gripper_action_space="position",
@@ -51,7 +52,7 @@ class OfficialRobot:
             "robot_env": "droid.robot_env.RobotEnv",
             "action_space": "joint_velocity",
             "gripper_action_space": "position",
-            "control_hz": f"{CONTROL_HZ:g}",
+            "control_hz": f"{self._control_hz:g}",
             "joint_target": "reconstructed",
             "droid_root": os.environ.get("DROID_ROOT", ""),
             "camera_bridge_url": os.environ.get("DROID_CAMERA_BRIDGE_URL", ""),
@@ -98,7 +99,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     def factory(args: Any) -> OfficialRobot:
         if not os.environ.get("DROID_CAMERA_BRIDGE_URL"):
             os.environ["DROID_CAMERA_BRIDGE_URL"] = args.bridge_url.rstrip("/") + "/frame"
-        return OfficialRobot()
+        return OfficialRobot(args.rate)
 
     return run_main(factory, "official", argv)
 

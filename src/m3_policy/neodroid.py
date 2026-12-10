@@ -129,7 +129,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from .cli import main as run_main
 
     def factory(args: Any) -> NeodroidRobot:
-        return NeodroidRobot(args.robot_host, args.robot_port, args.robot_rate)
+        return NeodroidRobot(args.robot_host, args.robot_port, args.rate)
 
     return run_main(factory, "neodroid", argv)
 

@@ -71,7 +71,7 @@ class TestRunManifest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = new_run_dir(Path(directory), "official", "20260101T000000Z")
             manifest = build_manifest(
-                RunSpec("official", "pick", 8, 600, "2026-01-01T00:00:00+00:00"),
+                RunSpec("official", "pick", 8, 600, "2026-01-01T00:00:00+00:00", 11.25),
                 {"checkpoint": "pi05_droid"},
                 {"stack": "official"},
                 {"git": "abc123"},
@@ -80,6 +80,7 @@ class TestRunManifest(unittest.TestCase):
             payload = json.loads(path.read_text())
             self.assertEqual(payload["stack"], "official")
             self.assertEqual(payload["open_loop_horizon"], 8)
+            self.assertEqual(payload["control_hz"], 11.25)
             self.assertEqual(payload["policy"]["checkpoint"], "pi05_droid")
             self.assertEqual(payload["versions"]["git"], "abc123")
 

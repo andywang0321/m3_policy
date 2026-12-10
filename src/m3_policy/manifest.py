@@ -35,6 +35,7 @@ class RunSpec:
     open_loop_horizon: int
     max_steps: int
     started_at: str
+    control_hz: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class RunManifest:
     open_loop_horizon: int
     max_steps: int
     started_at: str
+    control_hz: float
     policy: Mapping[str, Any]
     robot: Mapping[str, str]
     versions: Mapping[str, str]
@@ -64,6 +66,7 @@ def build_manifest(
         open_loop_horizon=spec.open_loop_horizon,
         max_steps=spec.max_steps,
         started_at=spec.started_at,
+        control_hz=spec.control_hz,
         policy=policy_metadata,
         robot=robot_details,
         versions=versions,

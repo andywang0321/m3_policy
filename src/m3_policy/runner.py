@@ -2,7 +2,7 @@
 
 One cycle is openpi's DROID iteration: the observation is taken at the start of
 the paced period, so the command-to-command interval is
-``max(1/15 s, observe + infer + apply)``. An inference overrun is not
+``max(1/control_hz, observe + infer + apply)``. An inference overrun is not
 compensated by shortening the next hold.
 """
 
@@ -30,8 +30,6 @@ from .types import (
 Clock = Callable[[], float]
 Sleep = Callable[[float], None]
 
-CONTROL_HZ = 15.0
-LOOP_PERIOD_S = 1.0 / CONTROL_HZ
 HOLD_FRACTION = 0.2
 
 
@@ -46,6 +44,7 @@ def run_episode(
     """Run one reset-to-stop episode; expected failures become ``error``."""
     started = clock()
     records: List[StepRecord] = []
+    period_s = 1.0 / config.control_hz
     executor = ActionChunkExecutor(policy, config.open_loop_horizon, clock=clock)
     previous_apply_s = math.nan
     error = None
@@ -53,7 +52,7 @@ def run_episode(
         robot.reset()
         for step in range(config.max_steps):
             record, previous_apply_s, observation = _cycle(
-                robot, executor, config, step, started, previous_apply_s, clock, sleep
+                robot, executor, config, step, started, previous_apply_s, period_s, clock, sleep
             )
             _backfill_measured_target(records, observation)
             records.append(record)
@@ -83,6 +82,7 @@ def _cycle(
     step: int,
     started_s: float,
     previous_apply_s: float,
+    period_s: float,
     clock: Clock,
     sleep: Sleep,
 ) -> Tuple[StepRecord, float, RobotObservation]:
@@ -94,7 +94,7 @@ def _cycle(
     robot.step(action)
     step_ms = (clock() - t_apply_s) * 1000.0
     warnings = tuple(robot.drain_warnings())
-    _sleep_until_period_end(cycle_started_s, clock, sleep)
+    _sleep_until_period_end(cycle_started_s, period_s, clock, sleep)
     record = StepRecord(
         step=step,
         t_wall_s=cycle_started_s - started_s,
@@ -113,9 +113,9 @@ def _cycle(
     return record, t_apply_s, observation
 
 
-def _sleep_until_period_end(cycle_started_s: float, clock: Clock, sleep: Sleep) -> None:
+def _sleep_until_period_end(cycle_started_s: float, period_s: float, clock: Clock, sleep: Sleep) -> None:
     """Pace the iteration to one command period; an overrun does not sleep."""
-    remaining_s = LOOP_PERIOD_S - (clock() - cycle_started_s)
+    remaining_s = period_s - (clock() - cycle_started_s)
     if remaining_s > 0:
         sleep(remaining_s)
 

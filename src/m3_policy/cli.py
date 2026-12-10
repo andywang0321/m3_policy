@@ -39,7 +39,14 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--policy-port", type=int, default=DEFAULT_POLICY_PORT)
     parser.add_argument("--robot-host", default=DEFAULT_ROBOT_HOST)
     parser.add_argument("--robot-port", type=int, default=DEFAULT_ROBOT_PORT)
-    parser.add_argument("--robot-rate", type=float, default=DEFAULT_RATE_HZ)
+    parser.add_argument(
+        "--rate",
+        "--robot-rate",
+        dest="rate",
+        type=float,
+        default=DEFAULT_RATE_HZ,
+        help="control rate in Hz; the command period is 1/rate (default 15 Hz = 66.7 ms)",
+    )
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--open-loop-horizon", type=int, default=DEFAULT_HORIZON)
     parser.add_argument("--bridge-url", default="http://10.42.0.1:8765")
@@ -58,16 +65,20 @@ def run(robot: RobotPort, policy: OpenpiPolicy, args: argparse.Namespace, stack:
     started_at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     run_dir = new_run_dir(Path(args.out), stack, _timestamp())
     manifest = build_manifest(
-        RunSpec(stack, args.prompt, args.open_loop_horizon, args.max_steps, started_at),
+        RunSpec(stack, args.prompt, args.open_loop_horizon, args.max_steps, started_at, args.rate),
         policy.metadata(),
         robot.details(),
         version_report(Path(__file__).resolve().parents[2]),
     )
     write_run_manifest(run_dir, manifest)
-    result = run_episode(robot, policy, EpisodeConfig(args.prompt, args.max_steps, args.open_loop_horizon))
+    result = run_episode(
+        robot,
+        policy,
+        EpisodeConfig(args.prompt, args.max_steps, args.open_loop_horizon, control_hz=args.rate),
+    )
     write_steps_csv(run_dir, result.steps)
     write_episode_result(run_dir, result)
-    _print_summary(stack, run_dir, len(result.steps), result.error, result.duration_s)
+    _print_summary(stack, run_dir, len(result.steps), result.error, result.duration_s, args.rate)
     return 0 if result.error is None else 1
 
 
@@ -94,8 +105,9 @@ def _timestamp() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _print_summary(stack: str, run_dir: Path, steps: int, error: Optional[str], duration_s: float) -> None:
-    print(f"{stack}: {steps} steps in {duration_s:.1f} s", flush=True)
+def _print_summary(stack: str, run_dir: Path, steps: int, error: Optional[str], duration_s: float, rate: float) -> None:
+    period_ms = 1000.0 / rate
+    print(f"{stack}: {steps} steps in {duration_s:.1f} s at {rate:g} Hz ({period_ms:.1f} ms per command)", flush=True)
     if error is not None:
         print(f"{stack}: stopped early: {error}", flush=True)
     print(f"wrote {run_dir / 'run.json'}", flush=True)
