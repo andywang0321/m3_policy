@@ -487,6 +487,28 @@ export PYTHONPATH=/m3_policy/src
 python -c "from droid.robot_env import RobotEnv; import openpi_client; print('DROID env ok')"
 ```
 
+If the last line fails with `ModuleNotFoundError: No module named
+'openpi_client'`, the container is fresh: the earlier install lived only in
+that container's writable layer, not in the image. Install the Python 3.7
+client once in this shell:
+
+```bash
+python -V   # expected 3.7
+
+python -m pip install --no-deps openpi-client==0.1.2
+python -m pip install \
+  "websockets==11.0.3" "pillow==9.5.0" \
+  "typing-extensions==4.7.1" "importlib-metadata==6.7.0"
+
+python -c "from openpi_client import image_tools; from openpi_client.websocket_client_policy import WebsocketClientPolicy; print('openpi-client ok')"
+python -c "from droid.robot_env import RobotEnv; import openpi_client; print('DROID env ok')"
+```
+
+`dm-tree` is not needed by this runner. The Gym warning from `droid.robot_env`
+is benign. If the container is Python 3.8 or newer, plain
+`python -m pip install openpi-client==0.1.2` is enough. The install is inside
+the container; recreating it means repeating this block.
+
 ### 4.2 Preflight (read-only, no motion)
 
 Inside the same `docker exec` shell:
