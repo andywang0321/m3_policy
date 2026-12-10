@@ -71,7 +71,7 @@ class TestRunManifest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = new_run_dir(Path(directory), "official", "20260101T000000Z")
             manifest = build_manifest(
-                RunSpec("official", "pick", 8, 600, "2026-01-01T00:00:00+00:00", 11.25),
+                RunSpec("official", "pick", 8, 600, "2026-01-01T00:00:00+00:00", 11.25, loop="rtc", ensembling=True),
                 {"checkpoint": "pi05_droid"},
                 {"stack": "official"},
                 {"git": "abc123"},
@@ -80,9 +80,26 @@ class TestRunManifest(unittest.TestCase):
             payload = json.loads(path.read_text())
             self.assertEqual(payload["stack"], "official")
             self.assertEqual(payload["open_loop_horizon"], 8)
+            self.assertEqual(payload["execute_steps"], 8)
+            self.assertEqual(payload["loop"], "rtc")
+            self.assertTrue(payload["ensembling"])
             self.assertEqual(payload["control_hz"], 11.25)
             self.assertEqual(payload["policy"]["checkpoint"], "pi05_droid")
             self.assertEqual(payload["versions"]["git"], "abc123")
+
+    def test_defaults_record_receding_horizon_without_ensembling(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = new_run_dir(Path(directory), "neodroid", "20260101T000000Z")
+            manifest = build_manifest(
+                RunSpec("neodroid", "pick", 4, 10, "2026-01-01T00:00:00+00:00"),
+                {},
+                {"stack": "neodroid"},
+                {},
+            )
+            payload = json.loads(write_run_manifest(run_dir, manifest).read_text())
+            self.assertEqual(payload["loop"], "rh")
+            self.assertFalse(payload["ensembling"])
+            self.assertEqual(payload["execute_steps"], 4)
 
 
 class TestStepsCsv(unittest.TestCase):

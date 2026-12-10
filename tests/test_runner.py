@@ -7,7 +7,14 @@ import numpy as np
 
 from m3_policy.runner import run_episode, run_episodes
 from m3_policy.types import EpisodeConfig, StepRecord
-from tests.support import FakeClock, FakePolicy, FakeRobot, FakeSleep, make_chunk, make_observation
+from tests.support import (
+    FakeClock,
+    FakePolicy,
+    FakeRobot,
+    FakeSleep,
+    make_chunk,
+    make_observation,
+)
 
 PERIOD_S = 1.0 / 15.0
 
@@ -89,6 +96,24 @@ class TestEpisodeConfig(unittest.TestCase):
     def test_default_rate_is_fifteen_hertz(self) -> None:
         self.assertEqual(EpisodeConfig("pick").control_hz, 15.0)
 
+    def test_default_loop_is_receding_horizon_without_ensembling(self) -> None:
+        config = EpisodeConfig("pick")
+        self.assertEqual(config.loop, "rh")
+        self.assertFalse(config.ensembling)
+        self.assertEqual(config.open_loop_horizon, 8)
+
+    def test_rejects_an_unknown_loop(self) -> None:
+        with self.assertRaises(ValueError):
+            EpisodeConfig("pick", loop="async")
+
+    def test_rejects_non_positive_execute_steps(self) -> None:
+        with self.assertRaises(ValueError):
+            EpisodeConfig("pick", open_loop_horizon=0)
+
+    def test_rejects_non_boolean_ensembling(self) -> None:
+        with self.assertRaises(ValueError):
+            EpisodeConfig("pick", ensembling=1)  # type: ignore[arg-type]
+
 
 class TestRunEpisode(unittest.TestCase):
     def test_runs_the_configured_number_of_steps(self) -> None:
@@ -147,6 +172,19 @@ class TestRunEpisode(unittest.TestCase):
         results = run_episodes(robot, policy, configs, clock=clock, sleep=sleeper)
         self.assertEqual([len(result.steps) for result in results], [1, 2])
         self.assertEqual(robot.resets, 2)
+
+
+class TestRtcLoop(unittest.TestCase):
+    def test_rtc_episode_runs_and_switches_without_deadlock(self) -> None:
+        clock = FakeClock()
+        robot = FakeRobot(clock=clock)
+        policy = FakePolicy([make_chunk(15, value=0.1), make_chunk(15, value=0.2)])
+        config = EpisodeConfig("pick", max_steps=12, open_loop_horizon=4, loop="rtc")
+        result, _ = _episode(robot, policy, config, clock)
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.steps), 12)
+        self.assertEqual(len(robot.actions), 12)
+        self.assertTrue(result.steps[0].inferred)
 
 
 class TestStepRecords(unittest.TestCase):

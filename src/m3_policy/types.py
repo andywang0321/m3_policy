@@ -20,6 +20,15 @@ except ImportError:  # Python 3.7, the official DROID client env
 import numpy as np
 
 JOINT_COUNT = 7
+#: The chunk-execution control schemes: receding horizon and real-time chunking.
+LOOPS = ("rh", "rtc")
+
+
+def validate_loop(loop: str) -> str:
+    """Return ``loop`` when it names a control scheme; raise ``ValueError`` otherwise."""
+    if loop not in LOOPS:
+        raise ValueError(f"loop must be one of {LOOPS}, got {loop!r}")
+    return loop
 
 
 class RobotPort(Protocol):
@@ -49,6 +58,14 @@ class PolicyPort(Protocol):
     def infer(self, request: Mapping[str, Any]) -> Any: ...
 
     def metadata(self) -> Mapping[str, Any]: ...
+
+
+class ChunkExecutorPort(Protocol):
+    """The chunk executor the runner drives: one action per cycle, then cleanup."""
+
+    def act(self, request: Mapping[str, Any]) -> Tuple[np.ndarray, Optional[float]]: ...
+
+    def close(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -84,13 +101,21 @@ class RobotObservation:
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    """One rollout's prompt, loop limits, and command rate."""
+    """One rollout's prompt, loop limits, control scheme, and command rate.
+
+    ``open_loop_horizon`` is the number of actions executed per returned chunk
+    (the CLI's ``--execute-steps``); the full chunk is kept for RTC and
+    ensembling. ``loop`` names the control scheme and ``ensembling`` enables the
+    exponentially age-weighted temporal blend.
+    """
 
     prompt: str
     max_steps: int = 600
     open_loop_horizon: int = 8
     #: Command rate in hertz; the runner's period is ``1 / control_hz``.
     control_hz: float = 15.0
+    loop: str = "rh"
+    ensembling: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip():
@@ -98,7 +123,7 @@ class EpisodeConfig:
         if self.max_steps < 1:
             raise ValueError("max_steps must be positive")
         if self.open_loop_horizon < 1:
-            raise ValueError("open_loop_horizon must be positive")
+            raise ValueError("open_loop_horizon (execute steps) must be positive")
         if (
             isinstance(self.control_hz, bool)
             or not isinstance(self.control_hz, (int, float))
@@ -106,6 +131,9 @@ class EpisodeConfig:
             or float(self.control_hz) <= 0.0
         ):
             raise ValueError("control_hz must be a finite positive number")
+        validate_loop(self.loop)
+        if not isinstance(self.ensembling, bool):
+            raise ValueError("ensembling must be a bool")
 
 
 @dataclass(frozen=True)

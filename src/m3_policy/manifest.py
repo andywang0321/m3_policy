@@ -28,7 +28,7 @@ CSV_HEADER = (
 
 @dataclass(frozen=True)
 class RunSpec:
-    """The stack, prompt, loop limits, and start time for one run."""
+    """The stack, prompt, loop limits, control scheme, and start time for one run."""
 
     stack: str
     prompt: str
@@ -36,6 +36,8 @@ class RunSpec:
     max_steps: int
     started_at: str
     control_hz: float = 15.0
+    loop: str = "rh"
+    ensembling: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,9 @@ class RunManifest:
     max_steps: int
     started_at: str
     control_hz: float
+    loop: str
+    ensembling: bool
+    execute_steps: int
     policy: Mapping[str, Any]
     robot: Mapping[str, str]
     versions: Mapping[str, str]
@@ -64,9 +69,12 @@ def build_manifest(
         stack=spec.stack,
         prompt=spec.prompt,
         open_loop_horizon=spec.open_loop_horizon,
+        execute_steps=spec.open_loop_horizon,
         max_steps=spec.max_steps,
         started_at=spec.started_at,
         control_hz=spec.control_hz,
+        loop=spec.loop,
+        ensembling=spec.ensembling,
         policy=policy_metadata,
         robot=robot_details,
         versions=versions,
