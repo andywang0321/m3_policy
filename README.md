@@ -78,7 +78,16 @@ achieved interval is `steps.csv.hold_prev_ms`.
 # on chopper, with the venv that has threepio (runbook §3.6)
 .venv/bin/python pi05-infer.py --prompt "pick up the tomato" --rate 15
 .venv/bin/python pi05-infer.py --prompt "pick up the tomato" --rate 11.25
+
+# show the wrist and exterior images the policy receives, side by side
+.venv/bin/python pi05-infer.py --prompt "pick up the tomato" --rate 15 --view
 ```
+
+`--view` needs `opencv-python` (optional, not a project dependency) and a
+display: `uv pip install --python .venv/bin/python opencv-python`, then
+`ssh -X chopper` if the window should appear on the Mac. `q` or Esc stops the
+rollout. The raw 320×180 station images are shown; the policy receives the
+`resize_with_pad(224)` version.
 
 `pi05-infer.py` writes to `runs/rate-<rate>/` unless `--out` is given. Plain
 `uv run` re-syncs the project and removes the manually installed
